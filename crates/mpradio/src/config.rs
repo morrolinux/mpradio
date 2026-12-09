@@ -34,6 +34,9 @@ pub struct Config {
     pub fm_extra_args: Vec<String>,
     pub bt_name: String,
     pub bt_enabled: bool,
+    /// BCM number of the push button (to ground); negative = no button.
+    pub button_gpio: i32,
+    pub button_chip: String,
 }
 
 impl Default for Config {
@@ -57,6 +60,8 @@ impl Default for Config {
             fm_extra_args: Vec::new(),
             bt_name: "MPRadio".into(),
             bt_enabled: true,
+            button_gpio: 3,
+            button_chip: "/dev/gpiochip0".into(),
         }
     }
 }
@@ -114,6 +119,10 @@ impl Config {
             ("PIRATERADIO", "treble") => self.treble_db = num(value)?,
             ("PIRATERADIO", "fmextraargs") => self.fm_extra_args = value.split_whitespace().map(String::from).collect(),
             ("PIRATERADIO", "output" | "implementation" | "btboost") => {} // legacy, ignored
+            ("REMOTE", "buttongpio") => {
+                self.button_gpio = value.parse().map_err(|_| format!("bad GPIO number {value}"))?
+            }
+            ("REMOTE", "buttonchip") => self.button_chip = value.to_string(),
             ("BLUETOOTH", "name") => self.bt_name = value.to_string(),
             ("BLUETOOTH", "enabled") => self.bt_enabled = boolean(value)?,
             ("PLAYLIST", "persistentplaylist") => self.persistent_playlist = boolean(value)?,
@@ -213,6 +222,17 @@ rdsPattern=$ARTIST_NAME - $SONG_NAME
         assert_eq!(c.file_formats, vec!["mp3", "flac"]);
         assert!(c.accepts_extension("MP3"));
         assert!(!c.accepts_extension("ogg"));
+    }
+
+    #[test]
+    fn button_pin_is_configurable() {
+        let mut c = Config::default();
+        assert_eq!(c.button_gpio, 3);
+        assert!(c.merge_ini("[REMOTE]\nbuttonGpio=18 ; old wiring\n").is_empty());
+        assert_eq!(c.button_gpio, 18);
+        assert!(c.merge_ini("[REMOTE]\nbuttonGpio=-1\n").is_empty());
+        assert_eq!(c.button_gpio, -1);
+        assert_eq!(c.merge_ini("[REMOTE]\nbuttonGpio=abc\n").len(), 1);
     }
 
     #[test]

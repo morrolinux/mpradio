@@ -17,8 +17,12 @@ use super::wav::{pcm_bytes, stream_header};
 use crate::audio::{CHANNELS, RATE};
 use crate::config::Config;
 
-/// Pipe buffer towards the transmitter: ~93 ms of audio, keeps "next" snappy.
-const PIPE_SIZE: libc::c_int = 16 * 1024;
+/// Pipe buffer towards the transmitter: ~370 ms of audio. Enough slack for
+/// the single-core Pi 1 to schedule mpradio late without starving PiFmAdv.
+const PIPE_SIZE: libc::c_int = 64 * 1024;
+/// PiFmAdv refills the DMA ring in real time: it must win the CPU over the
+/// decoder, or the carrier repeats stale samples (audible stutter).
+const TRANSMITTER_NICE: libc::c_int = -10;
 
 pub struct PiFmAdv {
     bin: String,
@@ -93,6 +97,10 @@ impl PiFmAdv {
             .stdout(Stdio::null());
         log::info!("starting transmitter: {cmd:?}");
         let mut child = cmd.spawn().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", self.bin)))?;
+        // SAFETY: plain syscall on the child's pid.
+        if unsafe { libc::setpriority(libc::PRIO_PROCESS, child.id(), TRANSMITTER_NICE) } != 0 {
+            log::warn!("cannot raise transmitter priority: {}", io::Error::last_os_error());
+        }
         let mut stdin = child.stdin.take().expect("piped stdin");
         // SAFETY: plain fcntl on a valid fd; failure only leaves the default size.
         unsafe { libc::fcntl(stdin.as_raw_fd(), libc::F_SETPIPE_SZ, PIPE_SIZE) };
@@ -152,6 +160,10 @@ impl super::Output for PiFmAdv {
         self.kill();
         self.last_start = None;
         self.spawn()
+    }
+
+    fn child_pid(&self) -> Option<u32> {
+        self.child.as_ref().map(|(c, _)| c.id())
     }
 
     fn recover(&mut self) -> io::Result<()> {

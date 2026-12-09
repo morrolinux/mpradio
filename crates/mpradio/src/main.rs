@@ -2,6 +2,7 @@
 
 mod audio;
 mod bt;
+mod button;
 mod config;
 mod control;
 mod engine;
@@ -10,6 +11,7 @@ mod output;
 mod playlist;
 mod rds;
 mod state;
+mod stats;
 mod storage;
 
 use std::path::{Path, PathBuf};
@@ -124,6 +126,11 @@ fn load_config(a: &Args, usb_root: Option<&Path>) -> config::Config {
 
 fn cmd_run(a: Args) -> Result<()> {
     install_signal_handlers();
+    if std::fs::create_dir_all(&a.run_dir).is_ok() {
+        // Readable over ssh: tail -f /run/mpradio/mpradio.log
+        logger::log_to_file(a.run_dir.join("mpradio.log"));
+    }
+    log::info!("mpradio {} starting", env!("CARGO_PKG_VERSION"));
     let mut storage = match &a.music_dir {
         Some(d) => storage::Storage::fixed(d.clone()),
         None => storage::Storage::usb(USB_MOUNT.into()),
@@ -143,6 +150,7 @@ fn cmd_run(a: Args) -> Result<()> {
     let out = output::open(&a.output, &cfg, &a.run_dir)?;
     let (tx, rx) = std::sync::mpsc::channel();
     control::spawn(&a.run_dir.join("ctl"), tx.clone()).context("control FIFO")?;
+    button::spawn(&cfg.button_chip, cfg.button_gpio, tx.clone());
     let bt = if a.bt && cfg.bt_enabled { bt::start(&cfg, tx.clone()) } else { None };
     let mut eng = engine::Engine::new(
         cfg,

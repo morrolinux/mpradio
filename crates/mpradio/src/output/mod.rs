@@ -17,6 +17,10 @@ pub trait Output: Send {
     fn set_frequency(&mut self, _mhz: f32) -> io::Result<()> {
         Ok(())
     }
+    /// PID of the transmitter process, if any (load statistics).
+    fn child_pid(&self) -> Option<u32> {
+        None
+    }
     /// Called after `write` failed: try to bring the sink back.
     fn recover(&mut self) -> io::Result<()> {
         Err(io::Error::other("output cannot recover"))

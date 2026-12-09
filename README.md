@@ -18,7 +18,9 @@ speaker** for your phone, and broadcasts it on FM.
 - RDS: station name (PS), scrolling RadioText with a configurable pattern
 - Read-only root filesystem and read-only USB mount: pulling the plug is safe
 - Fast boot (BusyBox init, no systemd), transmitter restarted automatically if it dies
+- Push button: next / pause / power off (and power on again), GPIO configurable
 - Control FIFO: `mpradio ctl next|previous|pause|resume|rescan|freq 101.5|poweroff|reboot`
+- Log: `tail -f /run/mpradio/mpradio.log` (ssh); every 30 s a CPU load line
 
 FM transmission uses [PiFmAdv](https://github.com/miegl/PiFmAdv) on GPIO 4.
 Its successor [txengine](https://github.com/miegl/txengine) does not support ARMv6 (Pi 1/Zero).
@@ -72,7 +74,19 @@ pi=1234
 [BLUETOOTH]
 name=MPRadio
 enabled=true
+
+[REMOTE]
+; Push button between a GPIO and ground (internal pull-up, no resistor needed).
+;   click = next track, double click = pause/resume, hold 1 s = power off
+buttonGpio=3          ; BCM number. 3 = header pin 5 (default): it also powers
+                      ; a halted Pi back on. Old mpradio wiring: 18 (pin 12).
+                      ; Pi 1 model B rev 1: header pin 5 is GPIO 1. -1 = no button.
+buttonChip=/dev/gpiochip0
 ```
+
+Settings are merged in this order (later wins): built-in defaults, `pirateradio.config`
+on the USB stick, `/data/mpradio/mpradio.conf`. The configuration is read at start-up:
+after editing it, restart the radio (power cycle, or `mpradio ctl reboot` over ssh).
 
 ## Legal
 

@@ -115,6 +115,7 @@ pub struct Engine {
     played: usize,
     failures: usize,
     retry_at: Instant,
+    load: crate::stats::LoadMonitor,
     f32buf: Vec<f32>,
     pcm: Vec<i16>,
 }
@@ -163,6 +164,7 @@ impl Engine {
             played: 0,
             failures: 0,
             retry_at: Instant::now(),
+            load: crate::stats::LoadMonitor::new(Duration::from_secs(30)),
             f32buf: Vec::new(),
             pcm: Vec::new(),
         }
@@ -469,7 +471,13 @@ impl Engine {
                 self.out.set_rt(&rt);
             }
 
-            if let Err(e) = self.out.write(&self.pcm) {
+            let t_write = Instant::now();
+            let written = self.out.write(&self.pcm);
+            self.load.add_blocked(t_write.elapsed());
+            if let Some(report) = self.load.tick(self.out.child_pid()) {
+                log::info!("{report}");
+            }
+            if let Err(e) = written {
                 log::error!("output: {e}");
                 if let Err(e) = self.out.recover() {
                     log::error!("output recovery failed: {e}");

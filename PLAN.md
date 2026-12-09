@@ -130,7 +130,9 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [ ] Pi Zero W: UART BT (`btattach` + firmware BCM43430)
 
 ### M4 — Hardware e affidabilità
-- [ ] Pulsante GPIO (char device `/dev/gpiochip0`): click = next, pressione lunga = poweroff
+- [x] Pulsante GPIO (char device, `[REMOTE] buttonGpio`, default BCM 3): click = next, doppio click =
+      pausa, 1 s = poweroff; si arma solo dopo 1 s rilasciato (un pin sbagliato non spegne la radio)
+- [ ] **Da verificare sul Pi**: pulsante reale
 - [ ] LED di stato
 - [ ] Watchdog hardware (`bcm2835_wdt`) + riavvio di PiFmAdv se muore
 - [ ] Test di stacco alimentazione ripetuto (script con relè o presa smart)
@@ -186,3 +188,10 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   non compressi) e `bluetoothd` che esce se il modulo `bluetooth` non è caricato (→ caricato all'avvio da
   `/etc/modules-load.d`). Chiavi SSH e seed RNG ora persistono su `/data`.
   Il kernel `bcmrpi` compila migliaia di moduli inutili: ridurlo (M1) accorcerà build e boot.
+- 2026-12-10 — **Primo boot su Pi 1 reale: OK, suona.** Problemi segnalati: pulsante (non ancora
+  implementato → fatto, configurabile) e **stuttering**. Per lo stuttering, senza dati, solo mitigazioni
+  sicure: pipe verso PiFmAdv 16→64 KB (~370 ms), PiFmAdv a nice -10, e diagnostica: ogni 30 s una riga
+  `load:` nel log (`/run/mpradio/mpradio.log`) con CPU di sistema, mpradio, pi_fm_adv e % di tempo in
+  attesa del trasmettitore (≈0% = mpradio non tiene il passo). Sospetto principale: CPU satura sul Pi 1,
+  perché PiFmAdv da feb. 2022 ricampiona con soxr a 228 kHz in double; mpradio-py potrebbe aver usato
+  una versione precedente. Servono i numeri dal Pi per decidere.
