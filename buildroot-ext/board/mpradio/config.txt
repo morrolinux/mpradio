@@ -1,0 +1,21 @@
+# mpradio — Raspberry Pi 1 / Zero / Zero W
+# Cut-down GPU firmware: smaller, faster to load. PiFmAdv only needs a few
+# pages of GPU memory through the mailbox.
+start_file=start_cd.elf
+fixup_file=fixup_cd.dat
+gpu_mem=16
+kernel=zImage
+
+# Fast boot
+boot_delay=0
+disable_splash=1
+
+# PiFmAdv modulates PLLC: lock the core clock to the "safe" value so an
+# undervoltage throttle cannot move the carrier (see PiFmAdv README).
+gpu_freq=250
+
+# The analog audio PWM would fight with the transmitter for clocks/DMA.
+dtparam=audio=off
+
+# Serial console on GPIO14/15 (115200 8N1) for debugging.
+enable_uart=1

@@ -7,7 +7,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         build-essential file wget curl cpio unzip rsync bc git python3 perl \
         libncurses-dev ca-certificates bzip2 xz-utils patch gzip sed which \
         pkg-config dosfstools mtools e2fsprogs squashfs-tools \
-        ffmpeg sbc-tools qemu-user \
+        ffmpeg sbc-tools qemu-user procps libsndfile1-dev libsoxr-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH

@@ -1,0 +1,41 @@
+image boot.vfat {
+	vfat {
+		label = "MPBOOT"
+		files = {
+#BOOT_FILES#
+		}
+	}
+	size = 32M
+}
+
+# Persistent, writable state (playback position, playlist, BT pairings).
+# ext4 with a journal; everything is written atomically by mpradio.
+image data.ext4 {
+	ext4 {
+		label = "mpdata"
+		use-mke2fs = true
+		features = "has_journal"
+	}
+	size = 64M
+}
+
+image sdcard.img {
+	hdimage {
+	}
+
+	partition boot {
+		partition-type = 0xC
+		bootable = "true"
+		image = "boot.vfat"
+	}
+
+	partition rootfs {
+		partition-type = 0x83
+		image = "rootfs.squashfs"
+	}
+
+	partition data {
+		partition-type = 0x83
+		image = "data.ext4"
+	}
+}

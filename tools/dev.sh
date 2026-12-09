@@ -15,6 +15,5 @@ TTY=()
 exec podman run --rm "${TTY[@]}" --userns=keep-id --security-opt label=disable \
     -v "$ROOT":/src -w /src \
     -v mpradio-cargo-registry:/opt/cargo/registry \
-    -v mpradio-buildroot-dl:/br-dl \
     -e CARGO_TARGET_DIR=/src/target \
     "$IMAGE" "$@"

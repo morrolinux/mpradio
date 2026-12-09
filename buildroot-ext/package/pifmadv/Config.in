@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PIFMADV
+	bool "pifmadv"
+	depends on BR2_arm || BR2_aarch64
+	select BR2_PACKAGE_LIBSNDFILE
+	select BR2_PACKAGE_LIBSOXR
+	help
+	  FM-RDS transmitter using the Raspberry Pi's GPCLK/PLLC.
+	  Archived upstream (superseded by txengine, which does not
+	  support ARMv6): pinned here as the FM engine for the Pi 1.
+
+	  https://github.com/miegl/PiFmAdv

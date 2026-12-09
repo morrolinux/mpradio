@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_MPRADIO_PATH/package/pifmadv/Config.in"

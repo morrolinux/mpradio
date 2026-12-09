@@ -1,0 +1,16 @@
+#!/bin/sh
+# Bring networking up in the background: a missing cable must not delay the
+# transmitter. (Overrides Buildroot's ifupdown-scripts S40network.)
+case "$1" in
+start)
+	echo "Starting network (background)"
+	/sbin/ifup lo
+	( /sbin/ifup -a >/dev/null 2>&1 & )
+	;;
+stop)
+	/sbin/ifdown -a
+	;;
+restart|reload)
+	"$0" stop; "$0" start
+	;;
+esac

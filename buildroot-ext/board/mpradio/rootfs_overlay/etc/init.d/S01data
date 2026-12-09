@@ -1,0 +1,12 @@
+#!/bin/sh
+# Prepare the persistent /data partition (mounted by fstab during sysinit).
+case "$1" in
+start)
+	if ! mountpoint -q /data; then
+		echo "WARNING: /data not mounted, state will not persist" >&2
+		mount -t tmpfs -o size=4m tmpfs /data
+	fi
+	mkdir -p /data/mpradio /data/bluetooth
+	chmod 700 /data/bluetooth
+	;;
+esac

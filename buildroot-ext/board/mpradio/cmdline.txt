@@ -1,0 +1,1 @@
+root=/dev/mmcblk0p2 rootfstype=squashfs ro rootwait console=serial0,115200 quiet loglevel=3
