@@ -115,7 +115,7 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [x] FIFO di controllo `/run/mpradio/ctl`: `next|previous|pause|resume|poweroff|reboot|rescan`
 - [x] `mpradio bench <file>`
 - [x] CPU sul Pi 1 misurata: 71% totale dopo la patch a PiFmAdv (era 99%)
-- [ ] **Da confermare a orecchio**: niente più stuttering
+- [x] Confermato a orecchio sul Pi 1: niente più stuttering
 - [ ] Se symphonia risultasse lento su ARMv6: profilare (perf), valutare decoder mp3 alternativo
 
 ### M3 — Bluetooth A2DP sink nativo
