@@ -75,6 +75,7 @@ tools/dev.sh make arm           # binario statico ARMv6 in target/arm-unknown-li
 tools/dev.sh make image         # immagine SD completa in .build/output/images/sdcard.img (lento la prima volta)
 # su PC, senza Pi:
 cargo run -- play song.mp3 --output wav:- | ffplay -
+cargo run -- run --music-dir ~/Music --data-dir /tmp/mp --no-bt --output wav:- | ffplay -
 # sul Pi (anche Raspbian esistente, binario statico):
 mpradio bench song.mp3          # velocità di decodifica (x realtime)
 ```
@@ -89,39 +90,40 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [x] Questo piano
 
 ### M1 — Immagine Buildroot (boot rapido, read-only)
-- [ ] BR2_EXTERNAL `buildroot-ext/`, defconfig `mpradio_armv6_defconfig` (Pi 1 A/B/B+, Zero, Zero W: kernel `bcmrpi`)
-- [ ] Firmware cut-down, `boot_delay=0`, `disable_splash=1`, `gpu_freq=250` (richiesto da PiFmAdv per PLLC), audio off
-- [ ] Kernel: squashfs/ext4/vfat/exfat built-in, BT come moduli (caricati da mdev via modalias)
-- [ ] Partizioni: boot (vfat) · rootfs (squashfs, ro) · data (ext4, 64 MB)
-- [ ] Init BusyBox: mount `/data` (journal), `/var/lib/bluetooth` → `/data/bluetooth`, avvio dbus, bluetoothd, mpradio
-- [ ] Pacchetto `pifmadv` (commit fissato, build per ARMv6, `RASPI=1`)
-- [ ] Il binario `mpradio` (musl statico) viene copiato nell'immagine dal post-build
+- [x] BR2_EXTERNAL `buildroot-ext/`, defconfig `mpradio_armv6_defconfig` (Pi 1 A/B/B+, Zero, Zero W: kernel `bcmrpi`)
+- [x] Firmware cut-down, `boot_delay=0`, `disable_splash=1`, `gpu_freq=250` (richiesto da PiFmAdv per PLLC), audio off
+- [x] Kernel: squashfs/ext4/vfat/exfat built-in, BT come moduli (caricati da mdev via modalias)
+- [x] Partizioni: boot (vfat) · rootfs (squashfs, ro) · data (ext4, 64 MB)
+- [x] Init BusyBox: mount `/data` (journal), `/var/lib/bluetooth` → `/data/bluetooth`, avvio dbus, bluetoothd, mpradio
+- [x] Pacchetto `pifmadv` (commit fissato, build per ARMv6, `RASPI=1`)
+- [x] Il binario `mpradio` (musl statico) viene copiato nell'immagine dal post-build
 - [ ] **Da verificare su hardware**: tempo di boot (obiettivo < 8 s alla portante), PiFmAdv su kernel moderno
       (canale DMA 14, mailbox `/dev/vcio`), `gpu_mem` sufficiente con firmware cut-down
+- [ ] Kernel ridotto (oggi `bcmrpi_defconfig` completo: DVB, bcachefs, ...) — build e boot più rapidi
 - [ ] Ottimizzazione boot: misurare (`grabserial`/timestamp dmesg), ridurre kernel, eventualmente `initcall_debug`
 - [ ] Defconfig `mpradio_armv7_defconfig` (Pi 2/3/Zero 2 W)
 
 ### M2 — Player Rust (USB → FM)
-- [ ] Config INI compatibile con `pirateradio.config` (default < chiavetta < /data)
-- [ ] Decodifica symphonia → s16 stereo 44.1 kHz (resampler cubico solo se serve)
-- [ ] DSP: guadagno, treble (shelving biquad)
-- [ ] Output PiFmAdv (header WAV streaming, FIFO ctl) + output WAV per PC
-- [ ] RDS: PS, RT con pattern `$ARTIST_NAME - $SONG_NAME` e scorrimento (`charsJump`, `updateInterval`)
-- [ ] Libreria/playlist: scansione chiavetta, shuffle, "persistent playlist" (niente ripetizioni finché non finisce)
-- [ ] Ripresa dalla posizione (hh:mm:ss) dopo riavvio, stato atomico su `/data`
-- [ ] Montaggio automatico chiavetta (ro) e attesa hot-plug
-- [ ] FIFO di controllo `/run/mpradio/ctl`: `next|previous|pause|resume|poweroff|reboot|rescan`
-- [ ] `mpradio bench <file>`
+- [x] Config INI compatibile con `pirateradio.config` (default < chiavetta < `/data/mpradio/mpradio.conf` < `--config`)
+- [x] Decodifica symphonia → s16 stereo 44.1 kHz (resampler cubico solo se serve)
+- [x] DSP: guadagno, treble (shelving biquad)
+- [x] Output PiFmAdv (header WAV streaming, FIFO ctl) + output WAV per PC
+- [x] RDS: PS, RT con pattern `$ARTIST_NAME - $SONG_NAME` e scorrimento (`charsJump`, `updateInterval`)
+- [x] Libreria/playlist: scansione chiavetta, shuffle, "persistent playlist" (niente ripetizioni finché non finisce)
+- [x] Ripresa dalla posizione (hh:mm:ss) dopo riavvio, stato atomico su `/data`
+- [x] Montaggio automatico chiavetta (ro) e attesa hot-plug
+- [x] FIFO di controllo `/run/mpradio/ctl`: `next|previous|pause|resume|poweroff|reboot|rescan`
+- [x] `mpradio bench <file>`
 - [ ] **Da verificare sul Pi 1**: CPU totale (mpradio + PiFmAdv) e assenza di scatti vs mpradio-py
 - [ ] Se symphonia risultasse lento su ARMv6: profilare (perf), valutare decoder mp3 alternativo
 
 ### M3 — Bluetooth A2DP sink nativo
-- [ ] Crate `sbc`: decoder SBC (mono/dual/stereo/joint, 4/8 subband, loudness/SNR), test vs `sbcdec`
-- [ ] Adapter: power, alias, discoverable/pairable permanenti
-- [ ] Agent `NoInputNoOutput` (pairing automatico)
-- [ ] `MediaEndpoint1` SBC sink, `SetConfiguration`, `Acquire` del transport, lettura RTP → SBC → PCM
-- [ ] Ring buffer con compensazione deriva, priorità BT sulla chiavetta (pausa/ripresa automatica)
-- [ ] Metadati AVRCP (`MediaPlayer1.Track`) → RDS; `next/previous` inoltrati al telefono quando in BT
+- [x] Crate `sbc`: decoder SBC (mono/dual/stereo/joint, 4/8 subband, loudness/SNR), test vs `sbcdec`
+- [x] Adapter: power, alias, discoverable/pairable permanenti
+- [x] Agent `NoInputNoOutput` (pairing automatico)
+- [x] `MediaEndpoint1` SBC sink, `SetConfiguration`, `Acquire` del transport, lettura RTP → SBC → PCM
+- [x] Ring buffer con compensazione deriva, priorità BT sulla chiavetta (pausa/ripresa automatica)
+- [x] Metadati AVRCP (`MediaPlayer1.Track`) → RDS; `next/previous` inoltrati al telefono quando in BT
 - [ ] **Da verificare con un telefono reale** (pairing, riconnessione automatica, qualità audio)
 - [ ] Volume assoluto AVRCP (`MediaTransport1.Volume`) → guadagno
 - [ ] Codec AAC (symphonia ha AAC-LC) — opzionale, migliore qualità con iPhone
@@ -152,8 +154,35 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - symphonia su ARMv6 senza NEON: misurare con `mpradio bench` prima di ottimizzare.
 
 ## Stato
-Sessione 1 (2026-12-09): M0 completata. M1–M3 in corso.
+**Sessione 1 (2026-12-09)** — M0–M3 implementate, verificate **solo su PC**:
+- 33 test (`make test`): decoder SBC identico a libsbc (SNR ~78 dB su 6 configurazioni), resampler,
+  DSP, RDS, playlist, persistenza atomica, parsing RTP/A2DP, config legacy.
+- Player end-to-end su PC: libreria → decodifica (mp3/m4a/flac/ogg, 44.1/48/22 kHz, mono/stereo) → WAV;
+  `ctl next`, salvataggio su SIGTERM e ripresa della posizione verificati; file corrotti saltati.
+- Lo stream WAV è accettato dal generatore MPX di PiFmAdv compilato su PC (harness in
+  `.build/pifmadv-host/mpx_test.c`, non versionato): multiplex stereo con pilota a 19 kHz.
+- Binario ARMv6 statico (3.3 MB, `Tag_CPU_arch: v6`, VFPv2) gira in `qemu-arm -cpu arm1176` con uscita
+  bit-identica a x86.
+- Bluetooth: compila e i pezzi puri sono testati; **mai provato con BlueZ reale né con un telefono**.
+- Buildroot: immagine `sdcard.img` (131 MB) costruita; **avviata in QEMU** (`raspi1ap`) fino a userspace in
+  ~5 s emulati: `/data` montata col journal, dbus/bluetoothd/dropbear partiti, `mpradio` avviato da init.
+  In QEMU servono `initcall_blacklist=bcm2835_power_driver_init` (blocco non emulato) e
+  `MPRADIO_PIFMADV=/bin/true` (il DMA di PiFmAdv corrompe la memoria dell'emulatore): limiti di QEMU,
+  non del Pi reale.
+
+**Prossima sessione (serve l'hardware):**
+1. Flashare `.build/output/images/sdcard.img` sul Pi 1 (console seriale 115200 su GPIO14/15, oppure ssh
+   `root`/`mpradio` via Ethernet).
+2. `mpradio bench` su mp3 reali → CPU; poi `top` durante la trasmissione (mpradio + pi_fm_adv).
+3. Verificare la portante con una radio; RDS; tempi di boot (`dmesg`, cronometro fino alla portante).
+4. Pairing BT con il telefono (log: `MPRADIO_LOG=debug`), streaming, metadati, next/prev.
+5. Staccare la corrente durante la riproduzione, più volte: deve ripartire dalla posizione.
 
 ## Diario
 - 2026-12-09 — Ricerca: PiFmAdv archiviato, sostituito da txengine (Rust) che però esclude ARMv6 → PiFmAdv
   resta il motore per il Pi 1. Decisi Buildroot + Rust + A2DP nativo.
+- 2026-12-10 — Prima build Buildroot completa (~1h20 la prima volta). Il boot in QEMU ha scoperto due bug
+  dell'immagine, corretti: moduli kernel compressi xz che il kmod dell'immagine non sa caricare (→ moduli
+  non compressi) e `bluetoothd` che esce se il modulo `bluetooth` non è caricato (→ caricato all'avvio da
+  `/etc/modules-load.d`). Chiavi SSH e seed RNG ora persistono su `/data`.
+  Il kernel `bcmrpi` compila migliaia di moduli inutili: ridurlo (M1) accorcerà build e boot.

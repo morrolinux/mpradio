@@ -53,15 +53,17 @@ pub fn start(cfg: &Config, events: Sender<Event>) -> Option<BtLink> {
     std::thread::Builder::new()
         .name("bluetooth".into())
         .spawn(move || {
-            let mut quiet = false;
+            // Log each distinct failure once: no dongle yet is a normal state.
+            let mut last_error = String::new();
             loop {
                 match run(&name, &r, &events, &control_rx) {
                     Ok(()) => return,
                     Err(e) => {
-                        if !quiet {
-                            log::warn!("bluetooth: {e:#} (retrying)");
+                        let msg = format!("{e:#}");
+                        if msg != last_error {
+                            log::warn!("bluetooth: {msg} (retrying every 3 s)");
+                            last_error = msg;
                         }
-                        quiet = e.to_string().contains("no Bluetooth adapter");
                     }
                 }
                 r.clear();

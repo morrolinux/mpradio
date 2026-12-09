@@ -18,6 +18,11 @@ rm -rf "${TARGET_DIR}/var/lib/bluetooth"
 mkdir -p "${TARGET_DIR}/var/lib"
 ln -snf /data/bluetooth "${TARGET_DIR}/var/lib/bluetooth"
 
+# Other state that must survive reboots on a read-only root.
+rm -rf "${TARGET_DIR}/var/lib/seedrng" "${TARGET_DIR}/etc/dropbear"
+ln -snf /data/seedrng "${TARGET_DIR}/var/lib/seedrng"
+ln -snf /data/dropbear "${TARGET_DIR}/etc/dropbear"
+
 # mpradio is supervised by init: restarted automatically if it ever exits.
 grep -q mpradio "${TARGET_DIR}/etc/inittab" || \
 	sed -i '/^# Put a getty/i # mpradio daemon (restarted by init if it exits)\n::respawn:/usr/bin/mpradio run\n' \

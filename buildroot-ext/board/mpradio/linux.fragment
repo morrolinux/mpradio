@@ -19,3 +19,7 @@ CONFIG_BT_HCIUART=m
 CONFIG_BT_HCIUART_BCM=y
 # Hardware watchdog (used by mpradio later)
 CONFIG_BCM2835_WDT=y
+# Modules uncompressed: the target kmod has no xz support, and loading is
+# faster without decompression on a 700 MHz ARM11 (squashfs compresses anyway).
+# CONFIG_MODULE_COMPRESS is not set
+CONFIG_MODULE_COMPRESS_NONE=y

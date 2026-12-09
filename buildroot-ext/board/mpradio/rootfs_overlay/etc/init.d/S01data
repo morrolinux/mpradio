@@ -6,7 +6,7 @@ start)
 		echo "WARNING: /data not mounted, state will not persist" >&2
 		mount -t tmpfs -o size=4m tmpfs /data
 	fi
-	mkdir -p /data/mpradio /data/bluetooth
+	mkdir -p /data/mpradio /data/bluetooth /data/seedrng /data/dropbear
 	chmod 700 /data/bluetooth
 	;;
 esac
