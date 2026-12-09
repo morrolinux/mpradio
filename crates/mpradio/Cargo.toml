@@ -1,0 +1,17 @@
+[package]
+name = "mpradio"
+description = "FM/RDS pirate radio for the Raspberry Pi: USB stick and Bluetooth A2DP sources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+libc = "0.2.191"
+log = "0.4.35"
+sbc = { path = "../sbc" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "ogg", "vorbis", "wav", "pcm", "alac", "adpcm", "id3v1", "id3v2", "ape"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }

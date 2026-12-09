@@ -1,0 +1,9 @@
+# Static musl binaries linked with the LLD shipped with rustc: no C cross toolchain needed.
+[target.arm-unknown-linux-musleabihf]
+linker = "rust-lld"
+
+[target.armv7-unknown-linux-musleabihf]
+linker = "rust-lld"
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
