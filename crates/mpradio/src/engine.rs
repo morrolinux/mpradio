@@ -114,6 +114,7 @@ pub struct Engine {
     pending_storage: Option<storage::Event>,
     played: usize,
     failures: usize,
+    retry_at: Instant,
     f32buf: Vec<f32>,
     pcm: Vec<i16>,
 }
@@ -161,6 +162,7 @@ impl Engine {
             pending_storage: opts.initial_event,
             played: 0,
             failures: 0,
+            retry_at: Instant::now(),
             f32buf: Vec::new(),
             pcm: Vec::new(),
         }
@@ -411,6 +413,21 @@ impl Engine {
                 self.poll_storage();
             }
 
+            // A track failed to open (or the library just appeared): try the next one,
+            // backing off once every file in the library has failed in a row.
+            if self.track.is_none()
+                && !self.paused
+                && now >= self.retry_at
+                && let Some(n) = self.playlist.as_ref().map(|p| p.len()).filter(|&n| n > 0)
+            {
+                self.next_track();
+                if self.track.is_none() && self.failures >= n {
+                    log::warn!("no playable track in the library, retrying in 10 s");
+                    self.failures = 0;
+                    self.retry_at = now + Duration::from_secs(10);
+                }
+            }
+
             let bt_active = self.bt.as_ref().is_some_and(|b| b.ring.is_active());
             let src = if bt_active {
                 Source::Bluetooth
@@ -439,9 +456,6 @@ impl Engine {
             }
             if self.pcm.is_empty() {
                 // Nothing decoded this round (track change, failure, idle).
-                if self.failures > 0 && self.failures.is_multiple_of(20) {
-                    std::thread::sleep(Duration::from_millis(500)); // whole library unreadable?
-                }
                 silence(&mut self.pcm, BLOCK_FRAMES);
             }
 
