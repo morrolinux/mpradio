@@ -1,0 +1,17 @@
+# Development / build environment for mpradio.
+# Build:  podman build -t mpradio-dev -f tools/Containerfile tools
+# Use:    tools/dev.sh <command>
+FROM docker.io/library/debian:trixie
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential file wget curl cpio unzip rsync bc git python3 perl \
+        libncurses-dev ca-certificates bzip2 xz-utils patch gzip sed which \
+        pkg-config dosfstools mtools e2fsprogs squashfs-tools \
+        ffmpeg sbc-tools qemu-user \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable \
+        -c clippy -c rustfmt \
+        -t arm-unknown-linux-musleabihf -t armv7-unknown-linux-musleabihf -t aarch64-unknown-linux-musl \
+    && chmod -R a+rwX /opt/rustup /opt/cargo

@@ -1,0 +1,159 @@
+# mpradio — piano di riscrittura (Rust + Buildroot)
+
+Documento vivo: è il punto di ripartenza di ogni sessione di lavoro.
+Aggiornare **Stato** e **Diario** a fine sessione.
+
+## Obiettivi
+
+1. Trasmettitore FM stereo + RDS su Raspberry Pi, **Pi 1 (ARM1176, 700 MHz) come target primario**,
+   prestazioni pari o migliori di mpradio-py (PyAV + sox + PiFmAdv).
+2. Sorgenti: chiavetta USB (mp3, m4a/aac, flac, ogg/vorbis, wav, alac) e Bluetooth A2DP (speaker).
+3. Boot in pochi secondi; **nessuna corruzione** dopo uno stacco improvviso dell'alimentazione.
+4. Configurabile (file sulla chiavetta, poi app companion Android).
+5. Niente sound server (PulseAudio/PipeWire), niente sox, niente Python a runtime.
+
+## Decisioni prese (e perché)
+
+| Tema | Decisione | Motivo |
+|---|---|---|
+| Linguaggio | Rust, un solo binario `mpradio` statico (musl) | nessuna dipendenza di sistema, si copia su qualsiasi Pi per test |
+| OS | Linux minimale con **Buildroot 2026.02.x LTS**, BusyBox init + mdev | boot veloce, rootfs controllata al 100% |
+| Bare metal | **scartato** | nessuno stack BT classico/A2DP disponibile; costo enorme |
+| Motore FM (Pi 1) | **PiFmAdv** come processo figlio (stdin WAV + FIFO `--ctl` per RDS) | unico motore che gira in tempo reale sul Pi 1 |
+| Motore FM (Pi 2+) | opzionale: backend **txengine** (Rust, GPLv3, successore di PiFmAdv) | txengine non supporta ARMv6 (53% CPU su Pi 2 a 600 MHz) |
+| A2DP | **sink nativo**: `MediaEndpoint1` registrato su BlueZ via D-Bus (`zbus`), fd del transport letto direttamente, **decoder SBC in Rust puro** | niente bluez-alsa/PipeWire; meno processi sul Pi 1; nessun C da cross-compilare |
+| Decodifica file | `symphonia` (Rust puro) | sostituisce PyAV/ffmpeg; da verificare con `mpradio bench` sul Pi 1 |
+| Formato interno | PCM s16 stereo 44.1 kHz, stream continuo verso il trasmettitore | PiFmAdv non va mai riavviato tra un brano e l'altro (niente buchi di portante) |
+| Rootfs | squashfs read-only; `/data` ext4 piccola (journal) per stato e pairing BT | lo stacco corrente non può corrompere nulla di importante |
+| Chiavetta USB | montata **ro**; rw solo durante upload (futuro), poi fsync + ro | idem |
+| Stato persistente | file scritti in modo atomico (tmp + fsync + rename) su `/data` | idem |
+| Licenza | GPLv3 (invariata) | compatibile con txengine e PiFmAdv |
+
+### Perché A2DP nativo e non bluez-alsa (domanda del 9/12/2026)
+bluez-alsa era proposto solo per avere audio "subito" riducendo il rischio. Non c'è un motivo tecnico
+per passarci: l'endpoint A2DP è ~300 righe di D-Bus, e il decoder SBC è piccolo e testabile contro
+`sbcenc`/`sbcdec` di riferimento. Quindi si va diretti all'implementazione nativa.
+
+## Architettura
+
+```
+                 ┌──────────── mpradio (un processo) ─────────────┐
+ USB stick ──▶ library/playlist ─▶ decoder (symphonia) ─┐          │
+                                                        ├─▶ engine ─┼─▶ PiFmAdv (stdin WAV s16/44.1k)
+ Telefono ─A2DP─▶ bluetoothd ─fd─▶ SBC decoder ─▶ ring ─┘   │      │     └─ FIFO --ctl ◀─ RDS (PS/RT scroll)
+                                                            │      │
+ FIFO /run/mpradio/ctl, GPIO, (BLE app) ───▶ comandi ───────┘      │
+ /data/mpradio/state.json  ◀── persistenza atomica (posizione, coda)│
+                 └─────────────────────────────────────────────────┘
+```
+
+- **engine**: un thread che sceglie la sorgente (BT attivo > USB > silenzio), applica guadagno e
+  toni, scrive blocchi su `Output`. La scrittura bloccante sulla pipe di PiFmAdv dà il ritmo
+  (back-pressure): nessun timer, nessun busy loop.
+- **Bluetooth**: `bluetoothd` resta (stack kernel + BlueZ). mpradio registra agent (pairing senza
+  PIN), endpoint SBC sink, rende l'adattatore visibile, legge i metadati AVRCP per l'RDS.
+  Deriva di clock telefono/Pi compensata con il livello del ring buffer (drop/dup di un frame).
+- **Output** astratto: `pifmadv` (Pi), `wav` su stdout/file (sviluppo su PC: `| ffplay -`),
+  in futuro `txengine`, `alsa` (jack analogico).
+
+### Layout repository
+```
+Cargo.toml                 workspace
+crates/sbc/                decoder SBC in Rust puro (+ test contro sbcenc/sbcdec)
+crates/mpradio/            binario: config, decode, engine, output, rds, playlist, bt, control
+buildroot-ext/             BR2_EXTERNAL: defconfig, board (config.txt, overlay, script), package/pifmadv
+tools/Containerfile        ambiente di build (Debian trixie + rustup + dipendenze Buildroot)
+tools/dev.sh               esegue comandi nel container
+Makefile                   entry point: test, arm, image
+legacy/                    vecchio codice C++/script (riferimento)
+```
+
+### Comandi
+```sh
+tools/dev.sh make test          # test su host (incluso SBC vs riferimento)
+tools/dev.sh make arm           # binario statico ARMv6 in target/arm-unknown-linux-musleabihf/release/mpradio
+tools/dev.sh make image         # immagine SD completa in .build/output/images/sdcard.img (lento la prima volta)
+# su PC, senza Pi:
+cargo run -- play song.mp3 --output wav:- | ffplay -
+# sul Pi (anche Raspbian esistente, binario statico):
+mpradio bench song.mp3          # velocità di decodifica (x realtime)
+```
+
+## Milestone
+
+Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
+
+### M0 — Fondamenta
+- [x] Branch `rust-rewrite`, codice vecchio in `legacy/`
+- [x] Container di sviluppo + `tools/dev.sh`
+- [x] Questo piano
+
+### M1 — Immagine Buildroot (boot rapido, read-only)
+- [ ] BR2_EXTERNAL `buildroot-ext/`, defconfig `mpradio_armv6_defconfig` (Pi 1 A/B/B+, Zero, Zero W: kernel `bcmrpi`)
+- [ ] Firmware cut-down, `boot_delay=0`, `disable_splash=1`, `gpu_freq=250` (richiesto da PiFmAdv per PLLC), audio off
+- [ ] Kernel: squashfs/ext4/vfat/exfat built-in, BT come moduli (caricati da mdev via modalias)
+- [ ] Partizioni: boot (vfat) · rootfs (squashfs, ro) · data (ext4, 64 MB)
+- [ ] Init BusyBox: mount `/data` (journal), `/var/lib/bluetooth` → `/data/bluetooth`, avvio dbus, bluetoothd, mpradio
+- [ ] Pacchetto `pifmadv` (commit fissato, build per ARMv6, `RASPI=1`)
+- [ ] Il binario `mpradio` (musl statico) viene copiato nell'immagine dal post-build
+- [ ] **Da verificare su hardware**: tempo di boot (obiettivo < 8 s alla portante), PiFmAdv su kernel moderno
+      (canale DMA 14, mailbox `/dev/vcio`), `gpu_mem` sufficiente con firmware cut-down
+- [ ] Ottimizzazione boot: misurare (`grabserial`/timestamp dmesg), ridurre kernel, eventualmente `initcall_debug`
+- [ ] Defconfig `mpradio_armv7_defconfig` (Pi 2/3/Zero 2 W)
+
+### M2 — Player Rust (USB → FM)
+- [ ] Config INI compatibile con `pirateradio.config` (default < chiavetta < /data)
+- [ ] Decodifica symphonia → s16 stereo 44.1 kHz (resampler cubico solo se serve)
+- [ ] DSP: guadagno, treble (shelving biquad)
+- [ ] Output PiFmAdv (header WAV streaming, FIFO ctl) + output WAV per PC
+- [ ] RDS: PS, RT con pattern `$ARTIST_NAME - $SONG_NAME` e scorrimento (`charsJump`, `updateInterval`)
+- [ ] Libreria/playlist: scansione chiavetta, shuffle, "persistent playlist" (niente ripetizioni finché non finisce)
+- [ ] Ripresa dalla posizione (hh:mm:ss) dopo riavvio, stato atomico su `/data`
+- [ ] Montaggio automatico chiavetta (ro) e attesa hot-plug
+- [ ] FIFO di controllo `/run/mpradio/ctl`: `next|previous|pause|resume|poweroff|reboot|rescan`
+- [ ] `mpradio bench <file>`
+- [ ] **Da verificare sul Pi 1**: CPU totale (mpradio + PiFmAdv) e assenza di scatti vs mpradio-py
+- [ ] Se symphonia risultasse lento su ARMv6: profilare (perf), valutare decoder mp3 alternativo
+
+### M3 — Bluetooth A2DP sink nativo
+- [ ] Crate `sbc`: decoder SBC (mono/dual/stereo/joint, 4/8 subband, loudness/SNR), test vs `sbcdec`
+- [ ] Adapter: power, alias, discoverable/pairable permanenti
+- [ ] Agent `NoInputNoOutput` (pairing automatico)
+- [ ] `MediaEndpoint1` SBC sink, `SetConfiguration`, `Acquire` del transport, lettura RTP → SBC → PCM
+- [ ] Ring buffer con compensazione deriva, priorità BT sulla chiavetta (pausa/ripresa automatica)
+- [ ] Metadati AVRCP (`MediaPlayer1.Track`) → RDS; `next/previous` inoltrati al telefono quando in BT
+- [ ] **Da verificare con un telefono reale** (pairing, riconnessione automatica, qualità audio)
+- [ ] Volume assoluto AVRCP (`MediaTransport1.Volume`) → guadagno
+- [ ] Codec AAC (symphonia ha AAC-LC) — opzionale, migliore qualità con iPhone
+- [ ] Pi Zero W: UART BT (`btattach` + firmware BCM43430)
+
+### M4 — Hardware e affidabilità
+- [ ] Pulsante GPIO (char device `/dev/gpiochip0`): click = next, pressione lunga = poweroff
+- [ ] LED di stato
+- [ ] Watchdog hardware (`bcm2835_wdt`) + riavvio di PiFmAdv se muore
+- [ ] Test di stacco alimentazione ripetuto (script con relè o presa smart)
+- [ ] Output analogico (jack 3.5) via ALSA
+
+### M5 — Companion app / controllo remoto
+- [ ] Server BLE GATT (via BlueZ `GattManager1`): frequenza, PS, playlist, next/prev, stato
+- [ ] Ricezione file: OPP (obexd, "Condividi → Bluetooth") e/o Wi-Fi on-demand + HTTP (Pi Zero W)
+- [ ] Nuova app Android (Kotlin, BLE) — riferimento storico: github.com/morrolinux/mpradio-remote (RFCOMM)
+
+### M6 — Motore FM nativo (opzionale, lungo termine)
+- [ ] Port in Rust del modulatore BCM2835 (DMA + PLLC/clock divider + MPX/RDS) ottimizzato per ARMv6,
+      prendendo spunto da txengine (stessa licenza): elimina PiFmAdv e la pipe
+- [ ] Backend `txengine` per Pi 2–5
+
+## Rischi / domande aperte
+- **Dongle Bluetooth del Pi 1**: quale modello? (Realtek → firmware `rtl_bt`, già incluso; CSR/Broadcom: nessun firmware)
+- PiFmAdv è archiviato (ott. 2026): lo fissiamo a un commit e lo patchiamo noi se serve.
+- Canale DMA 14 di PiFmAdv: nel kernel moderno appartiene al pool Linux (mask 0x7f35) ma di norma è libero.
+- Il firmware cut-down (`start_cd.elf`, 16 MB GPU) potrebbe non bastare alla mailbox di PiFmAdv → in tal caso firmware standard + `gpu_mem=32`.
+- symphonia su ARMv6 senza NEON: misurare con `mpradio bench` prima di ottimizzare.
+
+## Stato
+Sessione 1 (2026-12-09): M0 completata. M1–M3 in corso.
+
+## Diario
+- 2026-12-09 — Ricerca: PiFmAdv archiviato, sostituito da txengine (Rust) che però esclude ARMv6 → PiFmAdv
+  resta il motore per il Pi 1. Decisi Buildroot + Rust + A2DP nativo.
