@@ -1,0 +1,159 @@
+From: mpradio <noreply@github.com>
+Subject: [PATCH] fm_mpx: low-pass the audio at the input rate, not at 228 kHz
+
+The 15 kHz FIR low-pass ran in double precision on every 228 kHz MPX
+sample for both the mono and stereo signals: the single largest CPU cost
+on a Raspberry Pi 1 (PiFmAdv used ~85% of the 700 MHz ARM11, causing
+audio drop-outs). Filtering is linear, so it can run on the input samples
+(e.g. 44.1 kHz) before the resampler instead: 5x fewer operations, and
+the same 59 taps give a far sharper filter (-116 dB at 19 kHz instead of
+-15 dB, keeping audio out of the stereo pilot).
+
+Upstream computes the centre tap in integer arithmetic
+(2 * cutoff_freq / 228000 / 2 == 0), which lowers the pass-band by about
+1.2 dB; the new filter is scaled to the same gain at 1 kHz so the FM
+deviation is unchanged.
+
+Measured on a Pi 1 (10 s of stereo audio): 9.5 s -> 6.0 s of CPU.
+
+--- a/src/fm_mpx.c
++++ b/src/fm_mpx.c
+@@ -39,6 +39,35 @@
+ int fir_index = 0;
+ int channels;
+ 
++/* mpradio: the 15 kHz low-pass runs on the input samples (e.g. 44.1 kHz),
++ * before resampling, instead of on every 228 kHz output sample: 5x fewer
++ * operations, and the same number of taps gives a much sharper cutoff. */
++static float lp_coef[FIR_HALF_SIZE];
++static float lp_hist[2][2*FIR_SIZE];
++static int lp_pos = 0;
++static int lp_enabled = 0;
++
++static void lowpass_input(float *buf, int frames, int nch) {
++	if(!lp_enabled) return;
++	int used = nch < 2 ? nch : 2;
++	for(int k = 0; k < frames; k++) {
++		float *frame = buf + k*nch;
++		for(int l = 0; l < used; l++) {
++			lp_hist[l][lp_pos] = frame[l];
++			lp_hist[l][lp_pos + FIR_SIZE] = frame[l];
++		}
++		for(int l = 0; l < used; l++) {
++			/* last FIR_SIZE samples, oldest first, contiguous */
++			const float *w = &lp_hist[l][lp_pos + 1];
++			float acc = 0;
++			for(int fi = 0; fi < FIR_HALF_SIZE; fi++)
++				acc += lp_coef[fi] * (w[fi] + w[FIR_SIZE - 1 - fi]);
++			frame[l] = acc;
++		}
++		if(++lp_pos >= FIR_SIZE) lp_pos = 0;
++	}
++}
++
+ float *last_buffer_val;
+ float preemphasis_prewarp;
+ float preemphasis_coefficient;
+@@ -118,19 +147,31 @@
+ 		preemphasis_coefficient = (1.0 + (1.0 - preemphasis_prewarp)/(1.0 + preemphasis_prewarp))/2.0;
+ 		printf("Created preemphasis with cutoff at %.1i Hz\n", preemphasis_corner_freq);
+ 
+-		// Create the low-pass FIR filter
+-		if(in_samplerate < cutoff_freq) cutoff_freq = in_samplerate;
+-		// Here we divide this coefficient by two because it will be counted twice
+-		// when applying the filter
+-		low_pass_fir[FIR_HALF_SIZE-1] = 2 * cutoff_freq / 228000 /2;
+-
+-		// Only store half of the filter since it is symmetric
+-		for(int i=1; i<FIR_HALF_SIZE; i++) {
+-			low_pass_fir[FIR_HALF_SIZE-1-i] =
+-				sin(2 * M_PI * cutoff_freq * i / 228000) / (M_PI * i) // sinc
+-				//* (.54 - .46 * cos(2*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE))); // Hamming window
+-				//* (.42 - .5 * cos(2*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)) + .08 * cos(4*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE))); // Blackman window
+-				* (.35875 - .48829 * cos(2*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)) + .14128 * cos(4*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)) - .01168 * cos(6*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE))); // Blackman-Harris window
++		// Create the low-pass FIR filter, at the input sample rate (mpradio patch)
++		if(2 * cutoff_freq < in_samplerate) {
++			double fs = in_samplerate;
++			lp_coef[FIR_HALF_SIZE-1] = 2. * cutoff_freq / fs / 2;
++			for(int i=1; i<FIR_HALF_SIZE; i++) {
++				lp_coef[FIR_HALF_SIZE-1-i] =
++					sin(2 * M_PI * cutoff_freq * i / fs) / (M_PI * i)
++					* (.35875 - .48829 * cos(2*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)) + .14128 * cos(4*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)) - .01168 * cos(6*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)));
++			}
++			/* Keep the audio level of the original 228 kHz filter so the FM
++			   deviation is unchanged. Upstream computes its centre tap as
++			   2 * cutoff_freq / 228000 / 2 in integer arithmetic, i.e. 0, which
++			   lowers the pass-band by ~1.2 dB: reproduce that gain (at 1 kHz). */
++			double wf = 2 * M_PI * 1000.;
++			double g_orig = 0;
++			for(int i=1; i<FIR_HALF_SIZE; i++)
++				g_orig += 2 * cos(wf * i / 228000.) * sin(2 * M_PI * cutoff_freq * i / 228000.) / (M_PI * i)
++					* (.35875 - .48829 * cos(2*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)) + .14128 * cos(4*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)) - .01168 * cos(6*M_PI * (i+FIR_HALF_SIZE) / (2*FIR_HALF_SIZE)));
++			double g_new = 2 * lp_coef[FIR_HALF_SIZE-1];
++			for(int i=1; i<FIR_HALF_SIZE; i++) g_new += 2 * lp_coef[FIR_HALF_SIZE-1-i] * cos(wf * i / fs);
++			for(int i=0; i<FIR_HALF_SIZE; i++) lp_coef[i] *= g_orig / g_new;
++			lp_enabled = 1;
++		} else {
++			// The resampler already band-limits below the cutoff.
++			cutoff_freq = in_samplerate / 2;
+ 		}
+ 		printf("Created low-pass FIR filter for audio channels, with cutoff at %.1i Hz\n", cutoff_freq);
+ 
+@@ -192,6 +233,8 @@
+ 						}
+ 					}
+ 
++					lowpass_input(input_buffer, audio_len, channels);
++
+ 					size_t odone;
+ 					soxr_process(soxr, input_buffer, audio_len, NULL, audio_buffer, alength, &odone);
+ 					audio_len = (int)odone;
+@@ -205,42 +248,13 @@
+ 			audio_len--;
+ 		}
+ 
+-		// First store the current sample(s) into the FIR filter's ring buffer
+-		if(channels == 0) {
+-			fir_buffer_mono[fir_index] = audio_buffer[audio_index];
++		// Audio is already low-passed at the input rate (mpradio patch)
++		double out_mono, out_stereo = 0;
++		if(channels > 1) {
++			out_mono = audio_buffer[audio_index] + audio_buffer[audio_index+1];
++			out_stereo = audio_buffer[audio_index] - audio_buffer[audio_index+1];
+ 		} else {
+-			// In stereo operation, generate sum and difference signals
+-			fir_buffer_mono[fir_index] =
+-				audio_buffer[audio_index] + audio_buffer[audio_index+1];
+-			fir_buffer_stereo[fir_index] =
+-				audio_buffer[audio_index] - audio_buffer[audio_index+1];
+-		}
+-		fir_index++;
+-		if(fir_index >= FIR_SIZE) fir_index = 0;
+-
+-		// Now apply the FIR low-pass filter
+-
+-		/* As the FIR filter is symmetric, we do not multiply all
+-		   the coefficients independently, but two-by-two, thus reducing
+-		   the total number of multiplications by a factor of two
+-		 */
+-		double out_mono = 0;
+-		double out_stereo = 0;
+-		int ifbi = fir_index; // ifbi = increasing FIR Buffer Index
+-		int dfbi = fir_index; // dfbi = decreasing FIR Buffer Index
+-		for(int fi=0; fi<FIR_HALF_SIZE; fi++) { // fi = Filter Index
+-			dfbi--;
+-			if(dfbi < 0) dfbi = FIR_SIZE-1;
+-			out_mono +=
+-				low_pass_fir[fi] *
+-				(fir_buffer_mono[ifbi] + fir_buffer_mono[dfbi]);
+-			if(channels > 1) {
+-				out_stereo +=
+-					low_pass_fir[fi] *
+-					(fir_buffer_stereo[ifbi] + fir_buffer_stereo[dfbi]);
+-			}
+-			ifbi++;
+-			if(ifbi >= FIR_SIZE) ifbi = 0;
++			out_mono = audio_buffer[audio_index];
+ 		}
+ 		// End of FIR filter
+ 

@@ -114,7 +114,8 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [x] Montaggio automatico chiavetta (ro) e attesa hot-plug
 - [x] FIFO di controllo `/run/mpradio/ctl`: `next|previous|pause|resume|poweroff|reboot|rescan`
 - [x] `mpradio bench <file>`
-- [ ] **Da verificare sul Pi 1**: CPU totale (mpradio + PiFmAdv) e assenza di scatti vs mpradio-py
+- [x] CPU sul Pi 1 misurata: 71% totale dopo la patch a PiFmAdv (era 99%)
+- [ ] **Da confermare a orecchio**: niente più stuttering
 - [ ] Se symphonia risultasse lento su ARMv6: profilare (perf), valutare decoder mp3 alternativo
 
 ### M3 — Bluetooth A2DP sink nativo
@@ -195,3 +196,11 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   attesa del trasmettitore (≈0% = mpradio non tiene il passo). Sospetto principale: CPU satura sul Pi 1,
   perché PiFmAdv da feb. 2022 ricampiona con soxr a 228 kHz in double; mpradio-py potrebbe aver usato
   una versione precedente. Servono i numeri dal Pi per decidere.
+- 2026-12-10 — **Misurato sul Pi 1 (via ssh): CPU al 99%**, pi_fm_adv 85%, mpradio 14% (mpradio in
+  attesa del trasmettitore 33% = non è lui il collo di bottiglia). Causa: il FIR passa-basso 15 kHz di
+  PiFmAdv gira in double su ogni campione a 228 kHz. Patch `package/pifmadv/0001-...`: FIR spostato sui
+  campioni d'ingresso (44.1 kHz) prima del resampler → 5x meno operazioni e filtro molto più ripido
+  (-116 dB a 19 kHz invece di -15 dB). Trovato bug upstream: tap centrale calcolato in aritmetica intera
+  (= 0, -1.2 dB); livello mantenuto identico all'originale (deviazione invariata, verificato ±0.05 dB).
+  Risultato sul Pi: **sistema 99% → 71%, pi_fm_adv 85% → 58%**. Harness di prova (solo MPX, niente
+  hardware): `.build/pifmadv-host/mpx_test.c`, non versionato.
