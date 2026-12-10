@@ -1,0 +1,7 @@
+#!/bin/sh
+# Keep mpradio running: restart it if it ever exits.
+while true; do
+	/usr/bin/mpradio run
+	echo "mpradio exited with status $?, restarting" > /dev/kmsg
+	sleep 1
+done

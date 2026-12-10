@@ -110,18 +110,61 @@ fn install_signal_handlers() {
     }
 }
 
+/// Where the configuration comes from: the file on the USB stick, a cached
+/// copy of it on /data (so the transmitter can start before the stick is
+/// even detected), the /data overrides and `--config`.
+#[derive(Debug, Clone)]
+struct ConfigSource {
+    data_dir: PathBuf,
+    extra: Option<PathBuf>,
+}
+
+impl ConfigSource {
+    fn cache(&self) -> PathBuf {
+        self.data_dir.join("usb.config")
+    }
+
+    fn has_cache(&self) -> bool {
+        self.cache().exists()
+    }
+
+    fn load(&self, usb_root: Option<&Path>) -> config::Config {
+        let cache = self.cache();
+        let mut paths: Vec<PathBuf> = Vec::new();
+        match usb_root {
+            Some(root) => {
+                let usb_cfg = root.join(USB_CONFIG);
+                match std::fs::read(&usb_cfg) {
+                    Ok(bytes) => {
+                        if std::fs::read(&cache).ok().as_deref() != Some(&bytes[..]) {
+                            let _ = std::fs::create_dir_all(&self.data_dir);
+                            if let Err(e) = state::write_atomic(&cache, &bytes) {
+                                log::warn!("cannot cache {}: {e}", usb_cfg.display());
+                            }
+                        }
+                        paths.push(usb_cfg);
+                    }
+                    // A stick without a config file means defaults.
+                    Err(_) => {
+                        let _ = std::fs::remove_file(&cache);
+                    }
+                }
+            }
+            None => paths.push(cache),
+        }
+        paths.push(self.data_dir.join("mpradio.conf"));
+        paths.extend(self.extra.clone());
+        let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        config::Config::load(&refs)
+    }
+}
+
 fn load_config(a: &Args, usb_root: Option<&Path>) -> config::Config {
-    let usb_cfg = usb_root.map(|r| r.join(USB_CONFIG));
-    let data_cfg = a.data_dir.join("mpradio.conf");
-    let mut paths: Vec<&Path> = Vec::new();
-    if let Some(p) = &usb_cfg {
-        paths.push(p);
-    }
-    paths.push(&data_cfg);
-    if let Some(p) = &a.config {
-        paths.push(p);
-    }
-    config::Config::load(&paths)
+    ConfigSource { data_dir: a.data_dir.clone(), extra: a.config.clone() }.load(usb_root)
+}
+
+fn uptime() -> f64 {
+    std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split_whitespace().next()?.parse().ok()).unwrap_or(0.0)
 }
 
 fn cmd_run(a: Args) -> Result<()> {
@@ -130,24 +173,27 @@ fn cmd_run(a: Args) -> Result<()> {
         // Readable over ssh: tail -f /run/mpradio/mpradio.log
         logger::log_to_file(a.run_dir.join("mpradio.log"));
     }
-    log::info!("mpradio {} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("mpradio {} starting (system up {:.2} s)", env!("CARGO_PKG_VERSION"), uptime());
     let mut storage = match &a.music_dir {
         Some(d) => storage::Storage::fixed(d.clone()),
         None => storage::Storage::usb(USB_MOUNT.into()),
     };
-    // The configuration lives on the stick: give it a moment to show up at boot,
-    // but never delay the transmitter for long.
+    let source = ConfigSource { data_dir: a.data_dir.clone(), extra: a.config.clone() };
+    // The configuration lives on the stick. With a cached copy from the last
+    // boot the transmitter starts at once (the stick's file is re-read when it
+    // shows up); the very first time, give the stick a few seconds.
     let t = Instant::now();
-    let mut first_event = None;
-    while first_event.is_none() && t.elapsed().as_secs_f32() < 3.0 {
-        first_event = storage.poll();
-        if first_event.is_none() {
+    let mut first_event = storage.poll();
+    if first_event.is_none() && !source.has_cache() {
+        while first_event.is_none() && t.elapsed().as_secs_f32() < 3.0 {
             std::thread::sleep(std::time::Duration::from_millis(200));
+            first_event = storage.poll();
         }
     }
-    let cfg = load_config(&a, storage.root());
+    let cfg = source.load(storage.root());
 
     let out = output::open(&a.output, &cfg, &a.run_dir)?;
+    log::info!("transmitter started at system uptime {:.2} s", uptime());
     let (tx, rx) = std::sync::mpsc::channel();
     control::spawn(&a.run_dir.join("ctl"), tx.clone()).context("control FIFO")?;
     button::spawn(&cfg.button_chip, cfg.button_gpio, tx.clone());
@@ -158,7 +204,12 @@ fn cmd_run(a: Args) -> Result<()> {
         rx,
         storage,
         bt,
-        engine::Options { data_dir: a.data_dir.clone(), play_once: a.once, initial_event: first_event },
+        engine::Options {
+            data_dir: a.data_dir.clone(),
+            play_once: a.once,
+            initial_event: first_event,
+            reload: Box::new(move |root: Option<&Path>| source.load(root)),
+        },
     );
     eng.run();
     Ok(())
@@ -286,5 +337,30 @@ fn main() {
     if let Err(e) = result {
         eprintln!("mpradio: {e:#}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usb_config_is_cached_for_the_next_boot() {
+        let base = std::env::temp_dir().join(format!("mpradio-cfg-{}", std::process::id()));
+        let (data, stick, empty_stick) = (base.join("data"), base.join("usb"), base.join("usb2"));
+        for d in [&data, &stick, &empty_stick] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(stick.join(USB_CONFIG), "[PIRATERADIO]\nfrequency=99.9\n").unwrap();
+        let src = ConfigSource { data_dir: data.clone(), extra: None };
+
+        assert!(!src.has_cache());
+        assert_eq!(src.load(None).frequency, 107.0, "no stick, no cache: defaults");
+        assert_eq!(src.load(Some(&stick)).frequency, 99.9);
+        assert!(src.has_cache());
+        assert_eq!(src.load(None).frequency, 99.9, "next boot, stick not detected yet");
+        assert_eq!(src.load(Some(&empty_stick)).frequency, 107.0, "stick without config");
+        assert!(!src.has_cache());
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

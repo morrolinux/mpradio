@@ -162,6 +162,14 @@ impl super::Output for PiFmAdv {
         self.spawn()
     }
 
+    fn reconfigure(&mut self, cfg: &Config) -> io::Result<()> {
+        self.cfg = cfg.clone();
+        self.frequency = cfg.frequency;
+        self.kill();
+        self.last_start = None;
+        self.spawn()
+    }
+
     fn child_pid(&self) -> Option<u32> {
         self.child.as_ref().map(|(c, _)| c.id())
     }

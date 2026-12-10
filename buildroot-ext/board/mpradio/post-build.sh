@@ -23,10 +23,10 @@ rm -rf "${TARGET_DIR}/var/lib/seedrng" "${TARGET_DIR}/etc/dropbear"
 ln -snf /data/seedrng "${TARGET_DIR}/var/lib/seedrng"
 ln -snf /data/dropbear "${TARGET_DIR}/etc/dropbear"
 
-# mpradio is supervised by init: restarted automatically if it ever exits.
-grep -q mpradio "${TARGET_DIR}/etc/inittab" || \
-	sed -i '/^# Put a getty/i # mpradio daemon (restarted by init if it exits)\n::respawn:/usr/bin/mpradio run\n' \
-		"${TARGET_DIR}/etc/inittab"
+# mpradio starts from /etc/init.d/S02mpradio (early, supervised). Drop the
+# inittab entry older images used, and services we do not need.
+sed -i '/mpradio/d' "${TARGET_DIR}/etc/inittab"
+rm -f "${TARGET_DIR}/etc/init.d/S50crond"
 
 # The mpradio binary is built outside Buildroot (static musl, see Makefile).
 BIN="${MPRADIO_BIN:-${REPO_DIR}/target/arm-unknown-linux-musleabihf/release/mpradio}"

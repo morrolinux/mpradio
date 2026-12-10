@@ -23,3 +23,67 @@ CONFIG_BCM2835_WDT=y
 # faster without decompression on a 700 MHz ARM11 (squashfs compresses anyway).
 # CONFIG_MODULE_COMPRESS is not set
 CONFIG_MODULE_COMPRESS_NONE=y
+
+# ---------------------------------------------------------------------------
+# Boot time. mpradio is headless (serial console only): drop what bcmrpi
+# builds *into* the kernel and initialises at every boot. Modules cost
+# nothing at boot, so only big unused module trees are dropped (build time
+# and image size).
+# ---------------------------------------------------------------------------
+# (Kernel compression is chosen by Buildroot: BR2_LINUX_KERNEL_LZ4.)
+# No display: framebuffer, virtual terminals, boot logo.
+# CONFIG_FB is not set
+# CONFIG_VT is not set
+# CONFIG_LOGO is not set
+# Tracing/debug infrastructure: init_kprobe_trace alone took 5.4 s of a
+# QEMU boot (initcall_debug).
+# CONFIG_FTRACE is not set
+# CONFIG_KGDB is not set
+# CONFIG_KPROBES is not set
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_AUDIT is not set
+# Crypto self-tests run at every boot (ECDH alone: 0.3 s in QEMU). The
+# algorithms stay (Bluetooth pairing needs ECDH), only the tests go.
+CONFIG_CRYPTO_MANAGER_DISABLE_TESTS=y
+# RAM disk driver (brd), unused.
+# CONFIG_BLK_DEV_RAM is not set
+# No swap, no initramfs, no firewall.
+# CONFIG_SWAP is not set
+# CONFIG_BLK_DEV_INITRD is not set
+# CONFIG_NETFILTER is not set
+# Built-in filesystems we never mount.
+# CONFIG_NFS_FS is not set
+# CONFIG_F2FS_FS is not set
+# Big unused module trees.
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_DRM is not set
+# CONFIG_SOUND is not set
+# CONFIG_BTRFS_FS is not set
+# CONFIG_XFS_FS is not set
+# CONFIG_CIFS is not set
+
+# ---------------------------------------------------------------------------
+# Bluetooth: keep every adapter family working (USB dongles of any vendor,
+# UART-attached modules). Never trim this section.
+# ---------------------------------------------------------------------------
+CONFIG_BT_HCIBTUSB=m
+CONFIG_BT_HCIBTUSB_BCM=y
+CONFIG_BT_HCIBTUSB_RTL=y
+CONFIG_BT_HCIBTUSB_MTK=y
+# Autosuspend makes some dongles drop audio packets.
+# CONFIG_BT_HCIBTUSB_AUTOSUSPEND is not set
+CONFIG_BT_ATH3K=m
+CONFIG_BT_HCIBCM203X=m
+CONFIG_BT_HCIBPA10X=m
+CONFIG_BT_HCIBFUSB=m
+CONFIG_BT_HCIUART_H4=y
+CONFIG_BT_HCIUART_BCSP=y
+CONFIG_BT_HCIUART_ATH3K=y
+CONFIG_BT_HCIUART_3WIRE=y
+CONFIG_BT_HCIUART_INTEL=y
+CONFIG_BT_HCIUART_RTL=y
+CONFIG_BT_HCIUART_QCA=y
+CONFIG_BT_HCIUART_MRVL=y
+CONFIG_BT_MRVL=m
+CONFIG_BT_MRVL_SDIO=m
+CONFIG_BT_MTKUART=m

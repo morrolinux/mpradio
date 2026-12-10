@@ -99,7 +99,9 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [x] Il binario `mpradio` (musl statico) viene copiato nell'immagine dal post-build
 - [ ] **Da verificare su hardware**: tempo di boot (obiettivo < 8 s alla portante), PiFmAdv su kernel moderno
       (canale DMA 14, mailbox `/dev/vcio`), `gpu_mem` sufficiente con firmware cut-down
-- [ ] Kernel ridotto (oggi `bcmrpi_defconfig` completo: DVB, bcachefs, ...) — build e boot più rapidi
+- [x] Kernel ridotto (fragment: no ftrace/kprobes/kgdb, no fb/VT, LZ4, no crypto self-test, ...) — BT intatto
+- [x] mpradio avviato presto (S02, prima di mdev/dbus/BT/rete); config della chiavetta in cache su /data
+- [ ] **Da misurare sul Pi reale** il nuovo tempo di boot (prima: ~13 s alla musica)
 - [ ] Ottimizzazione boot: misurare (`grabserial`/timestamp dmesg), ridurre kernel, eventualmente `initcall_debug`
 - [ ] Defconfig `mpradio_armv7_defconfig` (Pi 2/3/Zero 2 W)
 
@@ -204,3 +206,8 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   (= 0, -1.2 dB); livello mantenuto identico all'originale (deviazione invariata, verificato ±0.05 dB).
   Risultato sul Pi: **sistema 99% → 71%, pi_fm_adv 85% → 58%**. Harness di prova (solo MPX, niente
   hardware): `.build/pifmadv-host/mpx_test.c`, non versionato.
+- 2026-12-10 — Boot: misurato in QEMU con initcall_debug. `init_kprobe_trace` da solo 5.4 s; init scripts
+  prima di mpradio ~13 s. Dopo kernel ridotto + mpradio in S02 + config in cache: init 3.8→1.4 s,
+  mpradio 16.7→3.8 s, trasmettitore 19.9→4.1 s (QEMU, dall'avvio kernel). Pi reale prima: ~13 s
+  all'audio. Aggiunti firmware BT Intel/MediaTek/Atheros/Qualcomm e tutte le varianti hci_uart.
+  Nota: la build del kernel ha avuto segfault casuali di GCC con -j9: risolto con `BR2_JLEVEL=4`.

@@ -82,12 +82,17 @@ enum Source {
     Bluetooth,
 }
 
+/// Reads the configuration for the given USB stick root (or the cached copy).
+pub type ConfigReload = Box<dyn Fn(Option<&Path>) -> Config + Send>;
+
 pub struct Options {
     pub data_dir: PathBuf,
     /// Stop when the playlist has been played once (the `play` subcommand).
     pub play_once: bool,
     /// A storage event already consumed by the caller (stick found at startup).
     pub initial_event: Option<storage::Event>,
+    /// Re-read the configuration for a newly mounted stick.
+    pub reload: ConfigReload,
 }
 
 pub struct Engine {
@@ -112,6 +117,7 @@ pub struct Engine {
     rt: Scroller,
     play_once: bool,
     pending_storage: Option<storage::Event>,
+    reload: ConfigReload,
     played: usize,
     failures: usize,
     retry_at: Instant,
@@ -161,6 +167,7 @@ impl Engine {
             source: Source::Idle,
             play_once: opts.play_once,
             pending_storage: opts.initial_event,
+            reload: opts.reload,
             played: 0,
             failures: 0,
             retry_at: Instant::now(),
@@ -334,6 +341,10 @@ impl Engine {
         let ev = self.pending_storage.take().or_else(|| self.storage.poll());
         match ev {
             Some(storage::Event::Mounted(root)) => {
+                let cfg = (self.reload)(Some(&root));
+                if cfg != self.cfg {
+                    self.apply_config(cfg);
+                }
                 self.load_library(&root);
                 if self.playlist.as_ref().is_some_and(|p| p.current().is_some()) {
                     self.open_current();
@@ -350,6 +361,34 @@ impl Engine {
             }
             None => {}
         }
+    }
+
+    /// Apply a configuration read after start-up (the stick's file differs
+    /// from the cached copy the radio started with).
+    fn apply_config(&mut self, new: Config) {
+        log::info!("configuration changed on the USB stick, applying");
+        if new.button_gpio != self.cfg.button_gpio
+            || new.bt_name != self.cfg.bt_name
+            || new.bt_enabled != self.cfg.bt_enabled
+        {
+            log::warn!("button and Bluetooth settings take effect at the next restart");
+        }
+        let restart_tx = new.frequency != self.cfg.frequency
+            || new.pi != self.cfg.pi
+            || new.pty != self.cfg.pty
+            || new.fm_extra_args != self.cfg.fm_extra_args;
+        self.storage_dsp = Dsp::new(RATE, new.storage_gain, new.treble_db);
+        self.bt_dsp = Dsp::new(RATE, new.bt_gain, new.treble_db);
+        self.cfg = new;
+        if restart_tx && let Err(e) = self.out.reconfigure(&self.cfg) {
+            log::error!("transmitter reconfiguration: {e}");
+        }
+        let info = match self.source {
+            Source::Bluetooth => Some(self.bt_info.clone()),
+            Source::Storage => self.track.as_ref().map(|t| t.decoder.info().clone()),
+            Source::Idle => None,
+        };
+        self.set_rds(info.as_ref());
     }
 
     fn switch_source(&mut self, src: Source) {
