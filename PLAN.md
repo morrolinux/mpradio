@@ -101,8 +101,7 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
       (canale DMA 14, mailbox `/dev/vcio`), `gpu_mem` sufficiente con firmware cut-down
 - [x] Kernel ridotto (fragment: no ftrace/kprobes/kgdb, no fb/VT, LZ4, no crypto self-test, ...) — BT intatto
 - [x] mpradio avviato presto (S02, prima di mdev/dbus/BT/rete); config della chiavetta in cache su /data
-- [ ] **Da misurare sul Pi reale** il nuovo tempo di boot (prima: ~13 s alla musica)
-- [ ] Ottimizzazione boot: misurare (`grabserial`/timestamp dmesg), ridurre kernel, eventualmente `initcall_debug`
+- [x] Misurato sul Pi 1 reale: **~5 s dall'alimentazione alla musica** (prima ~13 s)
 - [ ] Defconfig `mpradio_armv7_defconfig` (Pi 2/3/Zero 2 W)
 
 ### M2 — Player Rust (USB → FM)
@@ -211,3 +210,4 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   mpradio 16.7→3.8 s, trasmettitore 19.9→4.1 s (QEMU, dall'avvio kernel). Pi reale prima: ~13 s
   all'audio. Aggiunti firmware BT Intel/MediaTek/Atheros/Qualcomm e tutte le varianti hci_uart.
   Nota: la build del kernel ha avuto segfault casuali di GCC con -j9: risolto con `BR2_JLEVEL=4`.
+- 2026-12-10 — Confermato sul Pi 1 reale: boot in **5 s netti** dall'alimentazione alla musica (era ~13 s).
