@@ -4,3 +4,4 @@
 /.build/
 /target/
 /.wget-hsts
+__pycache__/
