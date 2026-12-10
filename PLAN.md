@@ -126,7 +126,7 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [x] `MediaEndpoint1` SBC sink, `SetConfiguration`, `Acquire` del transport, lettura RTP → SBC → PCM
 - [x] Ring buffer con compensazione deriva, priorità BT sulla chiavetta (pausa/ripresa automatica)
 - [x] Metadati AVRCP (`MediaPlayer1.Track`) → RDS; `next/previous` inoltrati al telefono quando in BT
-- [ ] **Da verificare con un telefono reale** (pairing, riconnessione automatica, qualità audio)
+- [x] Verificato con un telefono reale sul Pi 1 (2026-12-10)
 - [ ] Volume assoluto AVRCP (`MediaTransport1.Volume`) → guadagno
 - [ ] Codec AAC (symphonia ha AAC-LC) — opzionale, migliore qualità con iPhone
 - [ ] Pi Zero W: UART BT (`btattach` + firmware BCM43430)
@@ -134,10 +134,13 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 ### M4 — Hardware e affidabilità
 - [x] Pulsante GPIO (char device, `[REMOTE] buttonGpio`, default BCM 3): click = next, doppio click =
       pausa, 1 s = poweroff; si arma solo dopo 1 s rilasciato (un pin sbagliato non spegne la radio)
-- [ ] **Da verificare sul Pi**: pulsante reale
+- [x] Pulsante reale verificato sul Pi 1 (2026-12-10)
 - [ ] LED di stato
 - [ ] Watchdog hardware (`bcm2835_wdt`) + riavvio di PiFmAdv se muore
-- [ ] Test di stacco alimentazione ripetuto (script con relè o presa smart)
+- [x] Test di stacco alimentazione in QEMU (`tools/powercut/`): tagli casuali ripetuti + replay di ogni
+      possibile punto di taglio dal log delle scritture su SD (`blklogwrites`)
+- [x] `/data` si ripara da sola (`e2fsck` in `S01data`) se un taglio strappa il superblock ext4
+- [ ] Stacco alimentazione ripetuto sul Pi reale (relè o presa smart): copre anche il controller della SD
 - [ ] Output analogico (jack 3.5) via ALSA
 
 ### M5 — Companion app / controllo remoto
@@ -211,3 +214,13 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   all'audio. Aggiunti firmware BT Intel/MediaTek/Atheros/Qualcomm e tutte le varianti hci_uart.
   Nota: la build del kernel ha avuto segfault casuali di GCC con -j9: risolto con `BR2_JLEVEL=4`.
 - 2026-12-10 — Confermato sul Pi 1 reale: boot in **5 s netti** dall'alimentazione alla musica (era ~13 s).
+  Pulsante e Bluetooth confermati funzionanti dall'utente.
+- 2026-12-10 — Test di stacco corrente in QEMU (`tools/powercut/`). 84 tagli casuali (boot, riproduzione,
+  spam di `next`): `/data` sempre rw, nessun danno ext4, file di stato mai corrotti, playlist integra,
+  ripresa mai più indietro dell'ultimo salvataggio. Replay di ogni punto di taglio (7733 stati da
+  `blklogwrites`): file mpradio sempre vecchi-completi o nuovi-completi. **Bug trovato**: un taglio tra i
+  due settori del superblock ext4 (scritto fuori dal journal) lo invalida → il kernel non monta `/data` →
+  tmpfs per sempre (niente ripresa né pairing BT). Fix: e2fsprogs nell'immagine, `S01data` esegue
+  `e2fsck -y` solo se il mount fallisce (~2.7 s in QEMU), ultima risorsa `mke2fs`. Verificato sugli stati
+  strappati: si ripara e riprende la riproduzione. In QEMU serve anche `dwc_otg.fiq_enable=0
+  dwc_otg.fiq_fsm_enable=0` per la chiavetta USB emulata.

@@ -1,9 +1,32 @@
 #!/bin/sh
 # Prepare the persistent /data partition (mounted by fstab during sysinit).
+#
+# If the mount failed (a power cut can tear ext4's superblock: it is written
+# outside the journal), repair the filesystem and retry; as a last resort
+# reformat it, so state persists again instead of living in tmpfs forever.
+# None of this runs on a normal boot.
+
+DEV=/dev/mmcblk0p3
+
+log() {
+	echo "data: $*" >&2
+	echo "data: $*" > /dev/kmsg 2>/dev/null
+}
+
 case "$1" in
 start)
 	if ! mountpoint -q /data; then
-		echo "WARNING: /data not mounted, state will not persist" >&2
+		log "mount failed, running e2fsck on $DEV"
+		e2fsck -y "$DEV" >/dev/null 2>&1
+		log "e2fsck exit status $?"
+		mount /data 2>/dev/null
+	fi
+	if ! mountpoint -q /data; then
+		log "still not mountable, reformatting $DEV (saved state is lost)"
+		mke2fs -q -F -t ext4 -L mpdata "$DEV" && mount /data
+	fi
+	if ! mountpoint -q /data; then
+		log "WARNING: /data unavailable, state will not persist"
 		mount -t tmpfs -o size=4m tmpfs /data
 	fi
 	mkdir -p /data/mpradio /data/bluetooth /data/seedrng /data/dropbear
