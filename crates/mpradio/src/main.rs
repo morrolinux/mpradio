@@ -222,7 +222,12 @@ fn cmd_play(a: Args) -> Result<()> {
     }
     let cfg = load_config(&a, None);
     let mut out = output::open(&a.output, &cfg, &a.run_dir)?;
-    let mut dsp = audio::dsp::Dsp::new(audio::RATE, cfg.storage_gain, cfg.treble_db);
+    let mut dsp = audio::dsp::Dsp::new(
+        audio::RATE,
+        cfg.storage_gain,
+        cfg.treble_db,
+        &audio::processor::Settings::from_config(&cfg),
+    );
     let (mut f32buf, mut pcm) = (Vec::new(), Vec::new());
     for f in &a.rest {
         let mut dec = match audio::decode::FileDecoder::open(Path::new(f)) {
@@ -256,13 +261,16 @@ fn cmd_bench(a: Args) -> Result<()> {
     if a.rest.is_empty() {
         bail!("bench: no files given");
     }
+    // Loudness processing as configured (`--config`), to measure its cost too.
+    let processing = audio::processor::Settings::from_config(&load_config(&a, None));
+    println!("processing: limiter {}, agc {}", processing.limiter, processing.agc);
     let mut total_audio = 0.0;
     let mut total_cpu = 0.0;
     for f in &a.rest {
         let t0 = cpu_time();
         let w0 = Instant::now();
         let mut dec = audio::decode::FileDecoder::open(Path::new(f))?;
-        let mut dsp = audio::dsp::Dsp::new(audio::RATE, 1.0, 0.0);
+        let mut dsp = audio::dsp::Dsp::new(audio::RATE, 1.0, 0.0, &processing);
         let (mut f32buf, mut pcm) = (Vec::new(), Vec::new());
         let mut frames = 0usize;
         loop {

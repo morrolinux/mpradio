@@ -1,4 +1,6 @@
-//! Gain, treble shelf and conversion to 16-bit PCM.
+//! Gain, treble shelf, loudness processing and conversion to 16-bit PCM.
+
+use super::processor::{Processor, Settings};
 
 /// RBJ "audio EQ cookbook" biquad, transposed direct form II, per channel.
 #[derive(Debug, Clone)]
@@ -39,29 +41,69 @@ impl Biquad {
     }
 }
 
-/// Per-source processing: gain then optional treble shelf, output clipped to i16.
+// Float to i16 with `as` saturates (and maps NaN to 0): no explicit clamp,
+// which on the Pi 1 would cost two slow VFP compares per sample.
+
+/// Per-source processing: gain, optional treble shelf, optional loudness
+/// processing (AGC + limiter), output clipped to i16.
 #[derive(Debug, Clone)]
 pub struct Dsp {
     gain: f32,
     shelf: Option<Biquad>,
+    processor: Option<Processor>,
+    scratch: Vec<f32>,
 }
 
 impl Dsp {
-    pub fn new(rate: u32, gain: f32, treble_db: f32) -> Self {
+    pub fn new(rate: u32, gain: f32, treble_db: f32, processing: &Settings) -> Self {
         let shelf = (treble_db.abs() > 0.01).then(|| Biquad::high_shelf(rate as f32, 3000.0, treble_db));
-        Dsp { gain, shelf }
+        Dsp { gain, shelf, processor: Processor::new(rate, processing), scratch: Vec::new() }
+    }
+
+    /// Plain gain and treble, without loudness processing.
+    #[cfg(test)]
+    pub fn simple(rate: u32, gain: f32, treble_db: f32) -> Self {
+        let off = Settings { limiter: false, agc: false, ..Settings::from_config(&Default::default()) };
+        Dsp::new(rate, gain, treble_db, &off)
+    }
+
+    /// Gain and shelf on interleaved stereo in [-1, 1], in place.
+    fn pre(&mut self, buf: &mut [f32]) {
+        let g = self.gain;
+        match &mut self.shelf {
+            None => buf.iter_mut().for_each(|x| *x *= g),
+            Some(bq) => {
+                for frame in buf.as_chunks_mut::<2>().0 {
+                    for (c, x) in frame.iter_mut().enumerate() {
+                        *x = bq.run(c, *x) * g;
+                    }
+                }
+            }
+        }
     }
 
     /// Process interleaved stereo f32 in [-1, 1] into `out` (appended).
     pub fn process(&mut self, input: &[f32], out: &mut Vec<i16>) {
         out.reserve(input.len());
+        if self.processor.is_some() {
+            let mut buf = std::mem::take(&mut self.scratch);
+            buf.clear();
+            buf.extend_from_slice(input);
+            self.pre(&mut buf);
+            if let Some(p) = &mut self.processor {
+                p.process(&mut buf);
+            }
+            out.extend(buf.iter().map(|&x| (x * 32767.0) as i16));
+            self.scratch = buf;
+            return;
+        }
         let g = self.gain * 32767.0;
         match &mut self.shelf {
-            None => out.extend(input.iter().map(|&x| (x * g).clamp(-32768.0, 32767.0) as i16)),
+            None => out.extend(input.iter().map(|&x| (x * g) as i16)),
             Some(bq) => {
                 for frame in input.as_chunks::<2>().0 {
                     for (c, &x) in frame.iter().enumerate() {
-                        out.push((bq.run(c, x) * g).clamp(-32768.0, 32767.0) as i16);
+                        out.push((bq.run(c, x) * g) as i16);
                     }
                 }
             }
@@ -70,6 +112,20 @@ impl Dsp {
 
     /// Process already-16-bit samples (Bluetooth), in place.
     pub fn process_i16(&mut self, buf: &mut [i16]) {
+        if self.processor.is_some() {
+            let mut f = std::mem::take(&mut self.scratch);
+            f.clear();
+            f.extend(buf.iter().map(|&s| s as f32 / 32768.0));
+            self.pre(&mut f);
+            if let Some(p) = &mut self.processor {
+                p.process(&mut f);
+            }
+            for (s, &x) in buf.iter_mut().zip(&f) {
+                *s = (x * 32767.0) as i16;
+            }
+            self.scratch = f;
+            return;
+        }
         if self.gain == 1.0 && self.shelf.is_none() {
             return;
         }
@@ -80,7 +136,7 @@ impl Dsp {
                 if let Some(bq) = &mut self.shelf {
                     x = bq.run(c, x);
                 }
-                *s = (x * g).clamp(-32768.0, 32767.0) as i16;
+                *s = (x * g) as i16;
             }
         }
     }
@@ -91,7 +147,7 @@ mod tests {
     use super::*;
 
     fn tone_gain(freq: f32, treble: f32) -> f32 {
-        let mut d = Dsp::new(44100, 0.5, treble);
+        let mut d = Dsp::simple(44100, 0.5, treble);
         let input: Vec<f32> = (0..44100)
             .flat_map(|i| {
                 let v = (2.0 * std::f32::consts::PI * freq * i as f32 / 44100.0).sin();
@@ -115,7 +171,7 @@ mod tests {
 
     #[test]
     fn clips_instead_of_wrapping() {
-        let mut d = Dsp::new(44100, 4.0, 0.0);
+        let mut d = Dsp::simple(44100, 4.0, 0.0);
         let mut out = Vec::new();
         d.process(&[0.9, -0.9], &mut out);
         assert_eq!(out, vec![32767, -32768]);

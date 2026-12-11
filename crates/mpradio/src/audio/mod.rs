@@ -2,6 +2,7 @@
 
 pub mod decode;
 pub mod dsp;
+pub mod processor;
 pub mod resample;
 
 /// Sample rate of the stream sent to the transmitter.

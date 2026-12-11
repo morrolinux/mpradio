@@ -32,6 +32,14 @@ pub struct Config {
     pub pi: String,
     /// Extra command-line arguments for the FM transmitter.
     pub fm_extra_args: Vec<String>,
+    /// Look-ahead limiter that keeps the transmitter within its deviation.
+    pub limiter: bool,
+    /// Slow automatic gain control towards `agc_target_db`.
+    pub agc: bool,
+    /// AGC target level, dBFS RMS.
+    pub agc_target_db: f32,
+    /// Most the AGC may boost quiet tracks, dB.
+    pub agc_max_boost_db: f32,
     pub bt_name: String,
     pub bt_enabled: bool,
     /// BCM number of the push button (to ground); negative = no button.
@@ -58,6 +66,10 @@ impl Default for Config {
             pty: 10,
             pi: "1234".into(),
             fm_extra_args: Vec::new(),
+            limiter: true,
+            agc: false,
+            agc_target_db: -14.0,
+            agc_max_boost_db: 12.0,
             bt_name: "MPRadio".into(),
             bt_enabled: true,
             button_gpio: 3,
@@ -119,6 +131,10 @@ impl Config {
             ("PIRATERADIO", "treble") => self.treble_db = num(value)?,
             ("PIRATERADIO", "fmextraargs") => self.fm_extra_args = value.split_whitespace().map(String::from).collect(),
             ("PIRATERADIO", "output" | "implementation" | "btboost") => {} // legacy, ignored
+            ("PROCESSING", "limiter") => self.limiter = boolean(value)?,
+            ("PROCESSING", "agc") => self.agc = boolean(value)?,
+            ("PROCESSING", "agctarget") => self.agc_target_db = num(value)?,
+            ("PROCESSING", "agcmaxboost") => self.agc_max_boost_db = num(value)?,
             ("REMOTE", "buttongpio") => {
                 self.button_gpio = value.parse().map_err(|_| format!("bad GPIO number {value}"))?
             }

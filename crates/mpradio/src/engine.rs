@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::audio::decode::FileDecoder;
 use crate::audio::dsp::Dsp;
+use crate::audio::processor::Settings;
 use crate::audio::{CHANNELS, RATE, TrackInfo};
 use crate::bt::ring::BtRing;
 use crate::config::Config;
@@ -146,8 +147,8 @@ impl Engine {
         let interval = Duration::from_secs(cfg.rds_update_interval.max(1) as u64);
         let station = cfg.station_name.clone();
         Engine {
-            storage_dsp: Dsp::new(RATE, cfg.storage_gain, cfg.treble_db),
-            bt_dsp: Dsp::new(RATE, cfg.bt_gain, cfg.treble_db),
+            storage_dsp: Dsp::new(RATE, cfg.storage_gain, cfg.treble_db, &Settings::from_config(&cfg)),
+            bt_dsp: Dsp::new(RATE, cfg.bt_gain, cfg.treble_db, &Settings::from_config(&cfg)),
             ps: Scroller::new(&station, 8, cfg.rds_chars_jump, interval),
             rt: Scroller::new(&station, 64, cfg.rds_chars_jump, interval),
             cfg,
@@ -384,8 +385,9 @@ impl Engine {
             || new.pi != self.cfg.pi
             || new.pty != self.cfg.pty
             || new.fm_extra_args != self.cfg.fm_extra_args;
-        self.storage_dsp = Dsp::new(RATE, new.storage_gain, new.treble_db);
-        self.bt_dsp = Dsp::new(RATE, new.bt_gain, new.treble_db);
+        let processing = Settings::from_config(&new);
+        self.storage_dsp = Dsp::new(RATE, new.storage_gain, new.treble_db, &processing);
+        self.bt_dsp = Dsp::new(RATE, new.bt_gain, new.treble_db, &processing);
         self.cfg = new;
         if restart_tx && let Err(e) = self.out.reconfigure(&self.cfg) {
             log::error!("transmitter reconfiguration: {e}");

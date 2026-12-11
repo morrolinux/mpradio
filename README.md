@@ -55,6 +55,20 @@ frequency=107.0       ; MHz
 storageGain=1
 btGain=1
 treble=0              ; dB, high shelf at 3 kHz
+;fmExtraArgs=--dev 75000 --mpx 30   ; extra PiFmAdv options (see [PROCESSING])
+
+[PROCESSING]
+; Look-ahead limiter: keeps the transmitter within its deviation. PiFmAdv
+; boosts the treble (pre-emphasis) and does not limit it: without this, loud
+; cymbals and sibilants over-deviate and receivers distort or briefly mute.
+; It reads --mpx/--preemph from fmExtraArgs. With it on, raising --mpx (audio
+; level, default 20) is safe: --mpx 30 is ~2 dB louder; --dev 75000 (the
+; broadcast standard, PiFmAdv defaults to 50000) adds ~3.5 dB.
+limiter=true
+; Slow automatic gain control: brings quiet recordings up to the target level.
+agc=false
+agcTarget=-14         ; dBFS RMS
+agcMaxBoost=12        ; dB
 
 [PLAYLIST]
 shuffle=true
