@@ -23,6 +23,8 @@ const PIPE_SIZE: libc::c_int = 64 * 1024;
 /// PiFmAdv refills the DMA ring in real time: it must win the CPU over the
 /// decoder, or the carrier repeats stale samples (audible stutter).
 const TRANSMITTER_NICE: libc::c_int = -10;
+/// How long the transmitter gets to clean up after SIGTERM.
+const TERM_GRACE: Duration = Duration::from_secs(3);
 
 pub struct PiFmAdv {
     bin: String,
@@ -114,12 +116,27 @@ impl PiFmAdv {
         Ok(())
     }
 
+    /// Stop the transmitter so that it releases its VideoCore memory.
+    ///
+    /// PiFmAdv allocates its DMA buffers through the firmware mailbox and frees
+    /// them only in its signal handler: SIGKILL leaks them until the next
+    /// reboot. With `gpu_mem=16` one or two leaks are enough for every later
+    /// start to fail with "Could not allocate memory" (no carrier at all).
     fn kill(&mut self) {
-        if let Some((mut child, stdin)) = self.child.take() {
-            drop(stdin);
-            let _ = child.kill();
-            let _ = child.wait();
+        let Some((mut child, stdin)) = self.child.take() else { return };
+        drop(stdin);
+        // SAFETY: plain syscall on our own child's pid.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        let deadline = Instant::now() + TERM_GRACE;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
+        log::warn!("transmitter ignored SIGTERM, killing it (its GPU memory leaks until reboot)");
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     fn ctl_send(&mut self, line: &str) {
