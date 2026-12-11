@@ -33,6 +33,8 @@ pub struct PiFmAdv {
     child: Option<(Child, ChildStdin)>,
     ps: String,
     rt: String,
+    /// RadioText A/B flag: toggled on every new text so receivers clear the old one.
+    ab: bool,
     bytes: Vec<u8>,
     last_start: Option<Instant>,
 }
@@ -69,6 +71,7 @@ impl PiFmAdv {
             child: None,
             ps: crate::rds::sanitize(&cfg.station_name, 8),
             rt: String::new(),
+            ab: false,
             bytes: Vec::new(),
             last_start: None,
         };
@@ -85,6 +88,8 @@ impl PiFmAdv {
             }
         }
         self.last_start = Some(Instant::now());
+        // A new transmitter starts with the A/B flag cleared.
+        self.ab = false;
         let mut cmd = Command::new(&self.bin);
         cmd.arg("--freq")
             .arg(format!("{:.2}", self.frequency))
@@ -147,6 +152,8 @@ impl super::Output for PiFmAdv {
     fn set_rt(&mut self, rt: &str) {
         let rt = crate::rds::sanitize(rt, 64);
         if rt != self.rt {
+            self.ab = !self.ab;
+            self.ctl_send(if self.ab { "AB ON\n" } else { "AB OFF\n" });
             self.ctl_send(&format!("RT {rt}\n"));
             self.rt = rt;
         }

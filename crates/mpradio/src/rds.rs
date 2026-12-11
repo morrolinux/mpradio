@@ -4,10 +4,18 @@ use std::time::{Duration, Instant};
 
 use crate::audio::TrackInfo;
 
+/// Shortest time a PS window stays on air. PiFmAdv sends the whole PS about
+/// twice a second, and receivers show a PS only once they got it twice
+/// unchanged: faster scrolling leaves them blank or showing a mix of windows.
+pub const PS_MIN_INTERVAL: Duration = Duration::from_secs(2);
+
 /// Map text to what RDS receivers display reliably (ASCII), at most `max` chars.
 pub fn sanitize(text: &str, max: usize) -> String {
-    let mut out = String::with_capacity(max);
+    let mut out = String::with_capacity(max.min(text.len()));
     for c in text.chars() {
+        if out.len() == max {
+            break;
+        }
         let mapped = match c {
             'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
             'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' => 'A',
@@ -31,9 +39,6 @@ pub fn sanitize(text: &str, max: usize) -> String {
             _ => continue,
         };
         out.push(mapped);
-        if out.len() == max {
-            break;
-        }
     }
     out
 }
@@ -70,7 +75,8 @@ pub fn windows(text: &str, width: usize, step: usize) -> Vec<String> {
             break;
         }
         out.push(chars[start..start + width].iter().collect());
-        start += step.max(1);
+        // Never skip characters, whatever `charsJump` says.
+        start += step.clamp(1, width);
     }
     out
 }
@@ -118,6 +124,7 @@ mod tests {
         assert_eq!(sanitize("Città è bella", 64), "Citta e bella");
         assert_eq!(sanitize("Beyoncé – Halo", 8), "Beyonce ");
         assert_eq!(sanitize("日本語abc", 8), "abc");
+        assert_eq!(sanitize("no limit", usize::MAX), "no limit");
     }
 
     #[test]
@@ -133,6 +140,8 @@ mod tests {
         assert_eq!(windows("short", 8, 6), vec!["short"]);
         assert_eq!(windows("ABCDEFGHIJKLMN", 8, 6), vec!["ABCDEFGH", "GHIJKLMN"]);
         assert_eq!(windows("ABCDEFGHIJ", 8, 1), vec!["ABCDEFGH", "BCDEFGHI", "CDEFGHIJ"]);
+        // A jump wider than the window would skip text.
+        assert_eq!(windows("ABCDEFGHIJKLMNOPQR", 8, 20), vec!["ABCDEFGH", "IJKLMNOP", "KLMNOPQR"]);
     }
 
     #[test]

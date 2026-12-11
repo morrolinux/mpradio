@@ -54,7 +54,7 @@ impl Default for Config {
             rds_chars_jump: 6,
             station_name: "MPRadio".into(),
             rds_pattern: "$ARTIST_NAME - $SONG_NAME".into(),
-            rds_scroll_ps: false,
+            rds_scroll_ps: true,
             pty: 10,
             pi: "1234".into(),
             fm_extra_args: Vec::new(),

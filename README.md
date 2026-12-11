@@ -67,7 +67,7 @@ stationName=MPRadio
 rdsPattern=$ARTIST_NAME - $SONG_NAME   ; also $ALBUM_NAME $YEAR $GENRE $DURATION
 updateInterval=3      ; seconds between scroll steps
 charsJump=6
-scrollPS=false        ; also scroll the 8-char PS (many car radios only show PS)
+scrollPS=true         ; scroll the title in the 8-char PS too (many car radios only show PS)
 pty=10
 pi=1234
 

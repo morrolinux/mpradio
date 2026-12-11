@@ -179,12 +179,14 @@ impl Engine {
 
     fn set_rds(&mut self, info: Option<&TrackInfo>) {
         let interval = Duration::from_secs(self.cfg.rds_update_interval.max(1) as u64);
+        // Sanitize before cutting windows, so dropped characters don't make them short.
+        let station = rds::sanitize(&self.cfg.station_name, usize::MAX);
         let text = match info {
-            Some(i) => rds::format(&self.cfg.rds_pattern, i),
-            None => self.cfg.station_name.clone(),
+            Some(i) => rds::sanitize(&rds::format(&self.cfg.rds_pattern, i), usize::MAX),
+            None => station.clone(),
         };
-        let ps_text = if self.cfg.rds_scroll_ps && info.is_some() { &text } else { &self.cfg.station_name };
-        self.ps = Scroller::new(ps_text, 8, self.cfg.rds_chars_jump, interval);
+        let ps_text = if self.cfg.rds_scroll_ps && info.is_some() && !text.is_empty() { &text } else { &station };
+        self.ps = Scroller::new(ps_text, 8, self.cfg.rds_chars_jump, interval.max(rds::PS_MIN_INTERVAL));
         self.rt = Scroller::new(&text, 64, self.cfg.rds_chars_jump, interval);
     }
 
@@ -291,6 +293,11 @@ impl Engine {
     fn handle(&mut self, ev: Event) {
         match ev {
             Event::BtTrack(info) => {
+                // Phones repeat unchanged metadata: restarting the scroll on
+                // each update would keep the PS stuck on its first window.
+                if info == self.bt_info {
+                    return;
+                }
                 self.bt_info = info;
                 if self.source == Source::Bluetooth {
                     let info = self.bt_info.clone();
