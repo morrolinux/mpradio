@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14161a">
+<title>MPRadio remote</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #14161a; --card: #1e2127; --line: #2c3038; --text: #e8e9ec;
+    --muted: #8b909a; --accent: #f5a524; --ok: #3fb950; --err: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; padding: 16px; max-width: 480px;
+    font: 16px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--text);
+  }
+  h1 { font-size: 20px; margin: 4px 0 16px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+  .title { font-size: 18px; font-weight: 600; min-height: 1.4em; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); min-height: 1.4em; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+  section > label:first-of-type { border-top: 0; }
+  input, select {
+    font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 8px; width: 9em;
+  }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 12px;
+    background: var(--line); color: var(--text); cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: #111; width: 100%; }
+  button.link { background: none; color: var(--muted); font-weight: 400; width: 100%; }
+  button:disabled { opacity: .4; cursor: default; }
+  #log { font-size: 14px; color: var(--muted); min-height: 1.4em; margin: 6px 2px 12px; }
+  #log.ok { color: var(--ok); } #log.err { color: var(--err); }
+  .freq { font-size: 28px; font-weight: 700; width: 100%; text-align: center; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  fieldset:disabled { opacity: .5; }
+</style>
+</head>
+<body>
+  <h1><span class="dot" id="dot"></span> MPRadio</h1>
+  <button class="primary" id="connect">Connetti</button>
+  <div id="log"></div>
+
+  <fieldset id="ui" disabled>
+    <section>
+      <h2>In onda</h2>
+      <div class="title" id="title">–</div>
+      <div class="meta" id="meta"></div>
+      <div class="row" style="margin-top:12px">
+        <button data-cmd="previous">⏮</button>
+        <button data-cmd="toggle" id="toggle">⏯</button>
+        <button data-cmd="next">⏭</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Frequenza (MHz)</h2>
+      <input class="freq" type="number" data-key="frequency" min="76" max="108" step="0.1">
+    </section>
+
+    <section>
+      <h2>Audio</h2>
+      <label>Gain chiavetta <input type="number" data-key="storageGain" min="0" max="4" step="0.1"></label>
+      <label>Gain Bluetooth <input type="number" data-key="btGain" min="0" max="4" step="0.1"></label>
+      <label>Treble (dB) <input type="number" data-key="treble" min="-20" max="20" step="1"></label>
+      <label>Limiter <input type="checkbox" data-key="limiter"></label>
+      <label>AGC <input type="checkbox" data-key="agc"></label>
+    </section>
+
+    <section>
+      <h2>Playlist</h2>
+      <label>Shuffle <input type="checkbox" data-key="shuffle"></label>
+      <label>Playlist persistente <input type="checkbox" data-key="persistentPlaylist"></label>
+      <label>Riprendi brano <input type="checkbox" data-key="resumePlayback"></label>
+      <label>Formati <input type="text" data-key="fileFormat" maxlength="32"></label>
+    </section>
+
+    <section>
+      <h2>RDS</h2>
+      <label>Nome stazione <input type="text" data-key="stationName" maxlength="8"></label>
+      <label>Pattern <input type="text" data-key="rdsPattern" maxlength="64"></label>
+      <label>Scorri nel PS <input type="checkbox" data-key="scrollPs"></label>
+      <label>Intervallo (s) <input type="number" data-key="updateInterval" min="1" max="60" step="1"></label>
+      <label>Salto caratteri <input type="number" data-key="charsJump" min="1" max="8" step="1"></label>
+      <label>PTY <input type="number" data-key="pty" min="0" max="31" step="1"></label>
+    </section>
+
+    <button class="primary" id="save">Applica</button>
+    <button class="link" id="reset">Ripristina le impostazioni della chiavetta</button>
+  </fieldset>
+
+<script>
+// Keep in sync with crates/mpradio/src/ble.rs
+const SERVICE = "5e6d7000-0b5e-4c2a-9d1f-6d7072616469";
+const CONFIG  = "5e6d7001-0b5e-4c2a-9d1f-6d7072616469";
+const CTL     = "5e6d7002-0b5e-4c2a-9d1f-6d7072616469";
+const STATUS  = "5e6d7003-0b5e-4c2a-9d1f-6d7072616469";
+
+const $ = (s) => document.querySelector(s);
+const enc = new TextEncoder(), dec = new TextDecoder();
+let device, chars = {}, loaded = {}, busy = false;
+
+function log(msg, cls = "") { const el = $("#log"); el.textContent = msg; el.className = cls; }
+const errText = (e) => String(e?.message || e);
+
+function setConnected(on) {
+  $("#dot").classList.toggle("on", on);
+  $("#ui").disabled = !on;
+  $("#connect").textContent = on ? "Disconnetti" : "Connetti";
+}
+
+const fields = () => document.querySelectorAll("[data-key]");
+const readField = (el) => el.type === "checkbox" ? String(el.checked) : el.value.trim();
+
+function fillForm(cfg) {
+  loaded = {};
+  for (const el of fields()) {
+    const v = cfg[el.dataset.key];
+    if (v === undefined) continue;
+    if (el.type === "checkbox") el.checked = v === true; else el.value = v;
+    loaded[el.dataset.key] = readField(el);
+  }
+}
+
+async function readJson(ch) { return JSON.parse(dec.decode(await ch.readValue())); }
+
+async function refresh() {
+  // Notifications are only a hint (they may be cut at the link's MTU): read the full values.
+  const s = await readJson(chars.STATUS);
+  $("#title").textContent = s.title || (s.source === "idle" ? "In attesa di una sorgente" : "–");
+  const src = { storage: "Chiavetta", bluetooth: "Bluetooth", idle: "Nessuna sorgente" }[s.source] || s.source;
+  $("#meta").textContent = [s.artist, `${src} · ${s.frequency} MHz`, s.paused ? "in pausa" : ""].filter(Boolean).join(" — ");
+  if (s.result) log(s.result, s.result.startsWith("error") ? "err" : "ok");
+  if (!busy) fillForm(await readJson(chars.CONFIG));
+}
+
+async function connect() {
+  if (!navigator.bluetooth) {
+    log("Web Bluetooth non disponibile: usa Chrome su Android, da https o localhost.", "err");
+    return;
+  }
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SERVICE] }, { namePrefix: "MPRadio" }],
+      optionalServices: [SERVICE],
+    });
+    device.addEventListener("gattserverdisconnected", () => { setConnected(false); log("Disconnesso"); });
+    log("Connessione…");
+    const svc = await (await device.gatt.connect()).getPrimaryService(SERVICE);
+    for (const [name, uuid] of Object.entries({ CONFIG, CTL, STATUS }))
+      chars[name] = await svc.getCharacteristic(uuid);
+    chars.STATUS.addEventListener("characteristicvaluechanged", () => refresh().catch(() => {}));
+    await chars.STATUS.startNotifications();
+    await refresh();
+    setConnected(true);
+    log("Connesso", "ok");
+  } catch (e) {
+    log(errText(e), "err");
+  }
+}
+
+async function save() {
+  const changed = [...fields()].filter((el) => readField(el) !== loaded[el.dataset.key]);
+  if (!changed.length) { log("Nessuna modifica"); return; }
+  busy = true;
+  try {
+    // One short write per setting: fits any MTU.
+    for (const el of changed)
+      await chars.CONFIG.writeValueWithResponse(enc.encode(`${el.dataset.key}=${readField(el)}`));
+  } catch (e) {
+    log(errText(e), "err");
+  } finally {
+    busy = false;
+    await refresh().catch(() => {});
+  }
+}
+
+async function command(cmd) {
+  try { await chars.CTL.writeValueWithResponse(enc.encode(cmd)); }
+  catch (e) { log(errText(e), "err"); }
+}
+
+$("#connect").onclick = () => device?.gatt.connected ? device.gatt.disconnect() : connect();
+$("#save").onclick = save;
+$("#reset").onclick = () => confirm("Tornare alle impostazioni del file sulla chiavetta?") && command("reset");
+for (const b of document.querySelectorAll("[data-cmd]")) b.onclick = () => command(b.dataset.cmd);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
