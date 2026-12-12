@@ -1,7 +1,7 @@
 {
   "name": "MPRadio Remote",
   "short_name": "MPRadio",
-  "description": "Controlla MPRadio via Bluetooth Low Energy",
+  "description": "Control MPRadio over Bluetooth Low Energy",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

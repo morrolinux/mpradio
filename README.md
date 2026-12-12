@@ -24,9 +24,11 @@ speaker** for your phone, and broadcasts it on FM.
 - Control FIFO: `mpradio ctl next|previous|pause|resume|rescan|reload|freq 101.5|poweroff|reboot`
 - Phone remote over Bluetooth Low Energy, no app to install: open
   <https://morrolinux.github.io/mpradio/> in Chrome on Android (installable, works offline),
-  change frequency, gains, playlist and RDS settings, skip and pause, see what is on air.
+  see and reorder the play queue, search the stick (file and folder names), make playlists,
+  skip and pause; frequency, gains, playback and RDS settings are in the ☰ menu.
+  Playlists are kept on the radio, in `/data/mpradio/playlists.json`.
   Settings are saved to `/data/mpradio/mpradio.conf` (overrides the stick) and applied at once;
-  protocol in `crates/mpradio/src/ble.rs`, page in `remote/`
+  protocol in `crates/mpradio/src/ble.rs` and `library.rs`, page in `remote/`
 - Updates of mpradio without reflashing the SD card, from the USB stick or the network,
   with automatic rollback (see [Updating](#updating))
 - Log: `tail -f /run/mpradio/mpradio.log` (ssh); every 30 s a CPU load line
@@ -53,10 +55,11 @@ such as the kernel and BlueZ, still needs a new image). Playlist position and se
   [latest release](https://github.com/morrolinux/mpradio/releases/latest) to the root of the stick
   and plug it in. It is installed if newer, then ignored: no need to delete it.
 - **Ethernet**: the radio looks for a new release once a day (`checkUpdates=false` in `[UPDATE]`
-  turns it off); install it from the phone remote, or with `mpradio ctl update`.
-- **Phone**, with the radio offline: the remote sends the update over Bluetooth (settings,
-  "Aggiornamenti"). Open it once with the phone online to let it download the update, or pick a
-  `.mpu` file. Keep the page open and the phone near; if the connection drops, it resumes.
+  turns it off) and logs it; install it with `mpradio ctl update`.
+- **Phone**: the remote looks for updates by itself, offers them on its main page and sends them
+  to the radio over Bluetooth, so the radio needs no network. Once seen with the phone online, an
+  update can also be sent offline. Keep the page open and the phone near; if the connection
+  drops, it resumes.
 - **ssh**: `mpradio update [--force] FILE.mpu` (`--force` accepts the same or an older version).
 
 Updates are signed: the radio refuses anything not signed with the project's key. A new version

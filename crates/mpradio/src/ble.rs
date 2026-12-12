@@ -9,7 +9,8 @@
 //! |--------|-----------|--------------|-----------------------------------------------------|
 //! | config | `...7001` | read, write  | read: JSON of the editable settings; write: `key=value` lines |
 //! | ctl    | `...7002` | write        | a control command (`next`, `toggle`, ...) or `reset` |
-//! | status | `...7003` | read, notify | JSON: source, paused, title, artist, frequency, result, version, update |
+//! | status | `...7003` | read, notify | JSON: source, paused, title, artist, frequency, queue revision, result, version, update |
+//! | tracks | `...7004` | read, write  | queue, search and playlists: see [`crate::library`]         |
 //! | update | `...7005` | read, write  | receives an update file, see [`Upload`]              |
 //!
 //! Settings written here go to `/data/mpradio/mpradio.conf`, which overrides
@@ -29,6 +30,7 @@ use zbus::{fdo, interface};
 
 use crate::config::Config;
 use crate::engine::{Command, Event};
+use crate::library::Remote;
 use crate::status::{Handle, Snapshot};
 use crate::updater::{Job, Upload};
 
@@ -37,6 +39,7 @@ const CONFIG_UUID: &str = "5e6d7001-0b5e-4c2a-9d1f-6d7072616469";
 const CTL_UUID: &str = "5e6d7002-0b5e-4c2a-9d1f-6d7072616469";
 const STATUS_UUID: &str = "5e6d7003-0b5e-4c2a-9d1f-6d7072616469";
 const UPDATE_UUID: &str = "5e6d7005-0b5e-4c2a-9d1f-6d7072616469";
+const TRACKS_UUID: &str = "5e6d7004-0b5e-4c2a-9d1f-6d7072616469";
 
 const APP_PATH: &str = "/org/mpradio/ble";
 const SERVICE_PATH: &str = "/org/mpradio/ble/service0";
@@ -45,6 +48,8 @@ const CTL_PATH: &str = "/org/mpradio/ble/service0/ctl";
 const STATUS_PATH: &str = "/org/mpradio/ble/service0/status";
 // Sorts after the others, which keep the handles they had before it existed.
 const UPDATE_PATH: &str = "/org/mpradio/ble/service0/update";
+// "x_": it came after `update`, so it must sort after it.
+const TRACKS_PATH: &str = "/org/mpradio/ble/service0/x_tracks";
 const ADV_PATH: &str = "/org/mpradio/ble_adv";
 
 const BLUEZ: &str = "org.bluez";
@@ -59,6 +64,7 @@ const CTL_HANDLE: u16 = 0x0084;
 const STATUS_HANDLE: u16 = 0x0086;
 // 0x0087 is the status CCC, 0x0088 this one's declaration.
 const UPDATE_HANDLE: u16 = 0x0089;
+const TRACKS_HANDLE: u16 = 0x008b;
 
 #[derive(Debug, Clone, Copy)]
 enum Kind {
@@ -216,6 +222,7 @@ fn status_json(s: &Snapshot, result: &str) -> Vec<u8> {
         "title": cut(&s.track.title),
         "artist": cut(&s.track.artist),
         "frequency": round(s.cfg.frequency),
+        "queue": s.queue.rev,
         "result": result,
     })
     .to_string()
@@ -231,6 +238,9 @@ struct Shared {
     result: Mutex<String>,
     updater: Option<Sender<Job>>,
     upload: Mutex<Upload>,
+    tracks: Mutex<Remote>,
+    /// Reply to the last request on the tracks characteristic.
+    reply: Mutex<Vec<u8>>,
 }
 
 impl Shared {
@@ -276,6 +286,18 @@ impl Shared {
         Ok(())
     }
 
+    /// Answer a request about tracks; the phone reads the reply next.
+    fn tracks_request(&self, request: &[u8]) -> Result<(), String> {
+        let queue = self.snapshot().queue;
+        let mut tracks = self.tracks.lock().map_err(|_| "internal error")?;
+        let (reply, op) = tracks.handle(request, &queue);
+        if let Some(op) = op {
+            self.send(Command::Queue(op))?;
+        }
+        *self.reply.lock().map_err(|_| "internal error")? = reply;
+        Ok(())
+    }
+
     fn command(&self, text: &str) -> Result<String, String> {
         let text = text.trim();
         if text.eq_ignore_ascii_case("reset") {
@@ -299,6 +321,7 @@ enum Role {
     Ctl,
     Status,
     Update,
+    Tracks,
 }
 
 /// The characteristics: (object path, role, UUID, value handle, flags).
@@ -306,11 +329,12 @@ enum Role {
 /// status CCC descriptor in the service's first free handle, so the order
 /// matters: listed out of order, the CCC lands on a slot a later
 /// characteristic overwrites, and phones see no way to subscribe.
-const CHARACTERISTICS: [(&str, Role, &str, u16, &[&str]); 4] = [
+const CHARACTERISTICS: [(&str, Role, &str, u16, &[&str]); 5] = [
     (CONFIG_PATH, Role::Config, CONFIG_UUID, CONFIG_HANDLE, &["read", "write"]),
     (CTL_PATH, Role::Ctl, CTL_UUID, CTL_HANDLE, &["write"]),
     (STATUS_PATH, Role::Status, STATUS_UUID, STATUS_HANDLE, &["read", "notify"]),
     (UPDATE_PATH, Role::Update, UPDATE_UUID, UPDATE_HANDLE, &["read", "write", "write-without-response"]),
+    (TRACKS_PATH, Role::Tracks, TRACKS_UUID, TRACKS_HANDLE, &["read", "write"]),
 ];
 
 type Properties = HashMap<String, OwnedValue>;
@@ -344,7 +368,7 @@ impl zbus::zvariant::Type for SortedPath {
 }
 
 /// `GetManagedObjects` reply for the GATT application, in a fixed order
-/// (paths sort as service, config, ctl, status, update).
+/// (paths sort as service, config, ctl, status, update, tracks).
 fn managed_objects() -> zbus::Result<ManagedObjects> {
     let path = |p: &'static str| SortedPath(ObjectPath::from_static_str_unchecked(p).into());
     let value = |v: Value<'_>| OwnedValue::try_from(v).map_err(zbus::Error::from);
@@ -437,6 +461,7 @@ impl Characteristic {
                 status_json(&self.shared.snapshot(), &result)
             }
             Role::Update => self.shared.upload.lock().map(|u| u.reply()).unwrap_or_default(),
+            Role::Tracks => self.shared.reply.lock().map(|r| r.clone()).unwrap_or_default(),
             Role::Ctl => Vec::new(),
         };
         let offset = offset(&options);
@@ -452,10 +477,15 @@ impl Characteristic {
             return self.shared.receive(&value).map_err(fdo::Error::Failed);
         }
         let text = String::from_utf8_lossy(&value);
+        if self.role == Role::Tracks {
+            // Errors are in the reply; not a "last result" for every phone.
+            log::debug!("ble: tracks {text}");
+            return self.shared.tracks_request(&value).map_err(fdo::Error::Failed);
+        }
         let result = match self.role {
             Role::Config => self.shared.apply_settings(&text),
             Role::Ctl => self.shared.command(&text),
-            Role::Status | Role::Update => Err("read-only".into()),
+            Role::Status | Role::Update | Role::Tracks => Err("read-only".into()),
         };
         let shown = match &result {
             Ok(m) => m.clone(),
@@ -530,6 +560,8 @@ pub fn start(name: &str, events: Sender<Event>, status: Handle, data_dir: PathBu
         result: Mutex::new(String::new()),
         updater,
         upload: Mutex::default(),
+        tracks: Mutex::new(Remote::open(data_dir.join("playlists.json"))),
+        reply: Mutex::new(Vec::new()),
     });
     let spawned = std::thread::Builder::new().name("ble".into()).spawn(move || {
         let mut last_error = String::new();
@@ -651,10 +683,10 @@ mod tests {
     fn gatt_objects_are_listed_in_handle_order() {
         let objects = managed_objects().unwrap();
         let paths: Vec<&str> = objects.keys().map(|p| p.0.as_str()).collect();
-        assert_eq!(paths, [SERVICE_PATH, CONFIG_PATH, CTL_PATH, STATUS_PATH, UPDATE_PATH]);
+        assert_eq!(paths, [SERVICE_PATH, CONFIG_PATH, CTL_PATH, STATUS_PATH, UPDATE_PATH, TRACKS_PATH]);
         let handles: Vec<u16> =
             objects.values().map(|ifaces| u16::try_from(&ifaces.values().next().unwrap()["Handle"]).unwrap()).collect();
-        assert_eq!(handles, [SERVICE_HANDLE, CONFIG_HANDLE, CTL_HANDLE, STATUS_HANDLE, UPDATE_HANDLE]);
+        assert_eq!(handles, [SERVICE_HANDLE, CONFIG_HANDLE, CTL_HANDLE, STATUS_HANDLE, UPDATE_HANDLE, TRACKS_HANDLE]);
     }
 
     #[test]

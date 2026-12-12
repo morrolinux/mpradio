@@ -7,6 +7,7 @@ mod button;
 mod config;
 mod control;
 mod engine;
+mod library;
 mod logger;
 mod output;
 mod playlist;

@@ -148,6 +148,9 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
       con notifiche (`ble.rs`); impostazioni in `/data/mpradio/mpradio.conf`, applicate a caldo (`reload`)
 - [x] App: pagina Web Bluetooth installabile (PWA, offline) in `remote/`, pubblicata su GitHub Pages
       (branch `gh-pages`) — niente toolchain Android; verificata con un Pixel 8 sul Pi 1 (2026-12-12)
+- [x] Coda (schermata iniziale: riordino, rimozione, mescola), ricerca brani e playlist nell'app; impostazioni
+      nel menu ☰ (`library.rs`, caratteristica `...7004`). Provato solo su PC con un finto BlueZ
+- [ ] Coda/ricerca/playlist: verifica su Pi 1 + telefono (cache GATT del telefono abbinato, velocità, CPU)
 - [ ] Ricezione file: OPP (obexd, "Condividi → Bluetooth") e/o Wi-Fi on-demand + HTTP (Pi Zero W)
 - [ ] (Opzionale) App Android nativa (Kotlin, BLE) se la PWA non basta — riferimento storico:
       github.com/morrolinux/mpradio-remote (RFCOMM)
@@ -250,3 +253,8 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   senza conferma. Il `wget` di BusyBox non aveva HTTPS (ora sì, senza verifica dei certificati: basta la firma).
   Provato in QEMU con l'immagine vera: aggiornamento rotto → rollback, aggiornamento buono → confermato, 4
   stacchi di corrente durante installazione e prova, HTTPS verso GitHub col BusyBox ARM.
+- 2026-12-12 — **Coda, ricerca e playlist nell'app.** Caratteristica `tracks` (handle 0x008b, in coda: gli altri
+  handle non cambiano): richiesta JSON in scrittura, risposta in lettura, a pagine da 512 byte (limite GATT).
+  La ricerca gira sulla radio, su nomi di file e cartelle (leggere i tag di tutta la chiavetta costerebbe
+  troppo sul Pi 1). In coda i brani scelti dall'utente (`pinned`) precedono il resto della libreria. Lezione:
+  togliere dal DOM la riga trascinata le fa perdere la pointer capture → si spostano le righe vicine.

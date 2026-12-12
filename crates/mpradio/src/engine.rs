@@ -15,7 +15,7 @@ use crate::audio::{CHANNELS, RATE, TrackInfo};
 use crate::bt::ring::BtRing;
 use crate::config::Config;
 use crate::output::Output;
-use crate::playlist::{self, Playlist, PlaylistState, Position, Rng};
+use crate::playlist::{self, Playlist, PlaylistState, Position, QueueOp, Rng};
 use crate::rds::{self, Scroller};
 use crate::state::{self, Persister};
 use crate::storage::{self, Storage};
@@ -30,6 +30,7 @@ pub enum Command {
     TogglePause,
     Rescan,
     SetFrequency(f32),
+    Queue(QueueOp),
     /// Re-read the configuration files and apply what changed.
     Reload,
     /// Look for a new release.
@@ -133,6 +134,11 @@ pub struct Engine {
     reload: ConfigReload,
     status: Option<crate::status::Handle>,
     updater: Option<Sender<updater::Job>>,
+    /// The queue as last published, and the state it was made from:
+    /// (library generation, playlist changes).
+    queue: Arc<crate::status::Queue>,
+    queue_key: (u32, u64),
+    library: u32,
     played: usize,
     failures: usize,
     retry_at: Instant,
@@ -185,6 +191,9 @@ impl Engine {
             reload: opts.reload,
             status: opts.status,
             updater: opts.updater,
+            queue: Arc::default(),
+            queue_key: (0, 0),
+            library: 0,
             played: 0,
             failures: 0,
             retry_at: Instant::now(),
@@ -217,22 +226,51 @@ impl Engine {
         }
     }
 
-    fn publish(&self) {
-        let Some(h) = &self.status else { return };
+    fn publish(&mut self) {
+        let Some(h) = self.status.clone() else { return };
+        self.refresh_queue();
         let source = match self.source {
             Source::Idle => "idle",
             Source::Storage => "storage",
             Source::Bluetooth => "bluetooth",
         };
-        crate::status::publish(h, &self.cfg, source, self.paused, &self.current_info().unwrap_or_default());
+        let info = self.current_info().unwrap_or_default();
+        crate::status::publish(&h, &self.cfg, source, self.paused, &info, &self.queue);
     }
 
-    fn load_library(&mut self, root: &Path) {
+    /// Rebuild the published queue if the playlist changed.
+    fn refresh_queue(&mut self) {
+        let key = (self.library, self.playlist.as_ref().map_or(0, |p| p.changes()));
+        if key == self.queue_key {
+            return;
+        }
+        self.queue_key = key;
+        let mut q = crate::status::Queue { library: self.library, rev: self.queue.rev + 1, ..Default::default() };
+        if let Some(p) = &self.playlist {
+            q.files = p.files().clone();
+            q.queue =
+                (p.state().queue.iter()).filter_map(|f| q.files.binary_search(f).ok()).map(|i| i as u32).collect();
+            q.pinned = p.state().pinned;
+        }
+        self.queue = Arc::new(q);
+    }
+
+    fn change_queue(&mut self, op: QueueOp) {
+        let Some(pl) = &mut self.playlist else { return };
+        if pl.apply(op) {
+            self.paused = false;
+            self.resume = None;
+            self.open_current();
+        }
+        self.save_playlist();
+    }
+
+    fn load_library(&mut self, root: &Path, saved: Option<PlaylistState>) {
         let t = Instant::now();
         let files = playlist::scan(root, &self.cfg);
         log::info!("library: {} track(s) in {} ({:.1}s)", files.len(), root.display(), t.elapsed().as_secs_f32());
-        let saved: Option<PlaylistState> =
-            if self.cfg.persistent_playlist && !self.play_once { state::read_json(&self.playlist_file) } else { None };
+        let saved = saved.filter(|_| self.cfg.persistent_playlist && !self.play_once);
+        self.library += 1;
         self.playlist = Some(Playlist::new(files, saved, self.cfg.shuffle, Rng::seeded()));
         self.root = Some(root.to_path_buf());
     }
@@ -305,6 +343,7 @@ impl Engine {
         }
         self.played += 1;
         self.open_current();
+        self.publish();
     }
 
     fn previous_track(&mut self) {
@@ -355,6 +394,7 @@ impl Engine {
                 }
                 Command::Next => self.next_track(),
                 Command::Previous => self.previous_track(),
+                Command::Queue(op) => self.change_queue(op),
                 Command::Pause => self.paused = true,
                 Command::Resume => self.paused = false,
                 Command::TogglePause => self.paused = !self.paused,
@@ -364,7 +404,9 @@ impl Engine {
                         self.resume =
                             self.track.as_ref().map(|t| Position { path: t.path.clone(), secs: t.position() });
                         self.save_playlist();
-                        self.load_library(&root);
+                        // Not from the file: it is still being written.
+                        let saved = self.playlist.as_ref().map(|p| p.state().clone());
+                        self.load_library(&root, saved);
                         self.open_current();
                     }
                 }
@@ -418,7 +460,8 @@ impl Engine {
                 if cfg != self.cfg {
                     self.apply_config(cfg);
                 }
-                self.load_library(&root);
+                let saved = state::read_json(&self.playlist_file);
+                self.load_library(&root, saved);
                 if let Some(tx) = &self.updater {
                     let _ = tx.send(updater::Job::Stick(root));
                 }
@@ -427,11 +470,13 @@ impl Engine {
                 } else {
                     self.next_track();
                 }
+                self.publish();
             }
             Some(storage::Event::Removed) => {
                 self.save_position(true);
                 self.track = None;
                 self.playlist = None;
+                self.library += 1;
                 self.root = None;
                 self.set_rds(None);
             }
