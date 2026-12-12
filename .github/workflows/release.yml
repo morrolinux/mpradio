@@ -83,6 +83,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      pages: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
@@ -103,3 +104,20 @@ jobs:
             git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
             gh release create "$TAG" dist/* --verify-tag --title "mpradio $TAG" --notes-from-tag
           fi
+
+      # The phone remote cannot download release files (no CORS): it takes the
+      # update from its own site, to send it to the radio over Bluetooth.
+      - name: Publish the update for the phone remote
+        run: |
+          git fetch origin gh-pages
+          git worktree add -B gh-pages pages origin/gh-pages
+          mkdir -p pages/update
+          cp dist/mpradio-update.mpu dist/mpradio-update.json pages/update/
+          cd pages
+          git add update
+          git diff --cached --quiet && exit 0
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -m "Update file for $TAG"
+          git push origin gh-pages
+          # Pushes made with the workflow's token do not rebuild the site.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" || echo "::warning::rebuild GitHub Pages by hand"

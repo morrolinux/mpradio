@@ -54,6 +54,9 @@ such as the kernel and BlueZ, still needs a new image). Playlist position and se
   and plug it in. It is installed if newer, then ignored: no need to delete it.
 - **Ethernet**: the radio looks for a new release once a day (`checkUpdates=false` in `[UPDATE]`
   turns it off); install it from the phone remote, or with `mpradio ctl update`.
+- **Phone**, with the radio offline: the remote sends the update over Bluetooth (settings,
+  "Aggiornamenti"). Open it once with the phone online to let it download the update, or pick a
+  `.mpu` file. Keep the page open and the phone near; if the connection drops, it resumes.
 - **ssh**: `mpradio update [--force] FILE.mpu` (`--force` accepts the same or an older version).
 
 Updates are signed: the radio refuses anything not signed with the project's key. A new version

@@ -22,7 +22,7 @@ self.addEventListener("fetch", (e) => {
     fetch(e.request)
       .then((r) => {
         const copy = r.clone();
-        caches.open(VERSION).then((c) => c.put(e.request, copy));
+        if (r.ok) caches.open(VERSION).then((c) => c.put(e.request, copy));
         return r;
       })
       .catch(() => caches.match(e.request, { ignoreSearch: true }))

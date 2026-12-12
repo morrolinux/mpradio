@@ -156,7 +156,8 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [x] Livello 1: solo `mpradio`, in `/data/mpradio/bin` (`updater.rs`, `crates/update`, `mpradio-supervise`):
       firma Ed25519, prova di un minuto, rollback automatico; da chiavetta, rete (GitHub Releases) e ssh
 - [ ] Prova sul Pi 1: flash della 2.1.0, poi 2.2.0 (coda/ricerca/playlist, branch `queue`) via OTA
-- [ ] Invio dall'app via BLE
+- [x] Invio dall'app via BLE (caratteristica `...7005`, `Upload` in `updater.rs`): pezzi senza risposta con offset,
+      ripresa dopo una disconnessione. Provato su PC con un finto BlueZ; velocità reale da misurare sul Pi 1
 - [ ] Livello 2 (sistema intero, A/B): spazio già riservato (p2 da 64 MB, p4 vuota da 64 MB); da verificare
       `tryboot` sul Pi 1; kernel doppio nella partizione di boot
 

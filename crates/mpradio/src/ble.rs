@@ -10,6 +10,7 @@
 //! | config | `...7001` | read, write  | read: JSON of the editable settings; write: `key=value` lines |
 //! | ctl    | `...7002` | write        | a control command (`next`, `toggle`, ...) or `reset` |
 //! | status | `...7003` | read, notify | JSON: source, paused, title, artist, frequency, result, version, update |
+//! | update | `...7005` | read, write  | receives an update file, see [`Upload`]              |
 //!
 //! Settings written here go to `/data/mpradio/mpradio.conf`, which overrides
 //! the file on the USB stick, and are applied at once (`Command::Reload`).
@@ -29,17 +30,21 @@ use zbus::{fdo, interface};
 use crate::config::Config;
 use crate::engine::{Command, Event};
 use crate::status::{Handle, Snapshot};
+use crate::updater::{Job, Upload};
 
 pub const SERVICE_UUID: &str = "5e6d7000-0b5e-4c2a-9d1f-6d7072616469";
 const CONFIG_UUID: &str = "5e6d7001-0b5e-4c2a-9d1f-6d7072616469";
 const CTL_UUID: &str = "5e6d7002-0b5e-4c2a-9d1f-6d7072616469";
 const STATUS_UUID: &str = "5e6d7003-0b5e-4c2a-9d1f-6d7072616469";
+const UPDATE_UUID: &str = "5e6d7005-0b5e-4c2a-9d1f-6d7072616469";
 
 const APP_PATH: &str = "/org/mpradio/ble";
 const SERVICE_PATH: &str = "/org/mpradio/ble/service0";
 const CONFIG_PATH: &str = "/org/mpradio/ble/service0/config";
 const CTL_PATH: &str = "/org/mpradio/ble/service0/ctl";
 const STATUS_PATH: &str = "/org/mpradio/ble/service0/status";
+// Sorts after the others, which keep the handles they had before it existed.
+const UPDATE_PATH: &str = "/org/mpradio/ble/service0/update";
 const ADV_PATH: &str = "/org/mpradio/ble_adv";
 
 const BLUEZ: &str = "org.bluez";
@@ -52,6 +57,8 @@ const SERVICE_HANDLE: u16 = 0x0080;
 const CONFIG_HANDLE: u16 = 0x0082;
 const CTL_HANDLE: u16 = 0x0084;
 const STATUS_HANDLE: u16 = 0x0086;
+// 0x0087 is the status CCC, 0x0088 this one's declaration.
+const UPDATE_HANDLE: u16 = 0x0089;
 
 #[derive(Debug, Clone, Copy)]
 enum Kind {
@@ -222,6 +229,8 @@ struct Shared {
     overrides: PathBuf,
     /// Outcome of the last write, shown by the app.
     result: Mutex<String>,
+    updater: Option<Sender<Job>>,
+    upload: Mutex<Upload>,
 }
 
 impl Shared {
@@ -246,6 +255,27 @@ impl Shared {
         Ok(format!("saved {}", keys.join(", ")))
     }
 
+    /// A piece of an update file.
+    fn receive(&self, message: &[u8]) -> Result<(), String> {
+        let mut upload = self.upload.lock().map_err(|_| "internal error")?;
+        let Some(updater) = &self.updater else {
+            upload.reject("updates are not available");
+            return Ok(());
+        };
+        // A new attempt: the phone must not take the last one's error for its own.
+        if message.starts_with(&[0xff; 4])
+            && let Ok(mut s) = self.status.lock()
+            && s.update.state == "error"
+        {
+            s.update = Default::default();
+            s.serial += 1;
+        }
+        if let Some(file) = upload.receive(message) {
+            updater.send(Job::File(file)).map_err(|_| "updater not running")?;
+        }
+        Ok(())
+    }
+
     fn command(&self, text: &str) -> Result<String, String> {
         let text = text.trim();
         if text.eq_ignore_ascii_case("reset") {
@@ -268,6 +298,7 @@ enum Role {
     Config,
     Ctl,
     Status,
+    Update,
 }
 
 /// The characteristics: (object path, role, UUID, value handle, flags).
@@ -275,10 +306,11 @@ enum Role {
 /// status CCC descriptor in the service's first free handle, so the order
 /// matters: listed out of order, the CCC lands on a slot a later
 /// characteristic overwrites, and phones see no way to subscribe.
-const CHARACTERISTICS: [(&str, Role, &str, u16, &[&str]); 3] = [
+const CHARACTERISTICS: [(&str, Role, &str, u16, &[&str]); 4] = [
     (CONFIG_PATH, Role::Config, CONFIG_UUID, CONFIG_HANDLE, &["read", "write"]),
     (CTL_PATH, Role::Ctl, CTL_UUID, CTL_HANDLE, &["write"]),
     (STATUS_PATH, Role::Status, STATUS_UUID, STATUS_HANDLE, &["read", "notify"]),
+    (UPDATE_PATH, Role::Update, UPDATE_UUID, UPDATE_HANDLE, &["read", "write", "write-without-response"]),
 ];
 
 type Properties = HashMap<String, OwnedValue>;
@@ -312,7 +344,7 @@ impl zbus::zvariant::Type for SortedPath {
 }
 
 /// `GetManagedObjects` reply for the GATT application, in a fixed order
-/// (paths sort as service, config, ctl, status).
+/// (paths sort as service, config, ctl, status, update).
 fn managed_objects() -> zbus::Result<ManagedObjects> {
     let path = |p: &'static str| SortedPath(ObjectPath::from_static_str_unchecked(p).into());
     let value = |v: Value<'_>| OwnedValue::try_from(v).map_err(zbus::Error::from);
@@ -404,6 +436,7 @@ impl Characteristic {
                 let result = self.shared.result.lock().map(|r| r.clone()).unwrap_or_default();
                 status_json(&self.shared.snapshot(), &result)
             }
+            Role::Update => self.shared.upload.lock().map(|u| u.reply()).unwrap_or_default(),
             Role::Ctl => Vec::new(),
         };
         let offset = offset(&options);
@@ -415,11 +448,14 @@ impl Characteristic {
         if offset(&options) != 0 {
             return Err(fdo::Error::NotSupported("long writes are not supported".into()));
         }
+        if self.role == Role::Update {
+            return self.shared.receive(&value).map_err(fdo::Error::Failed);
+        }
         let text = String::from_utf8_lossy(&value);
         let result = match self.role {
             Role::Config => self.shared.apply_settings(&text),
             Role::Ctl => self.shared.command(&text),
-            Role::Status => Err("read-only".into()),
+            Role::Status | Role::Update => Err("read-only".into()),
         };
         let shown = match &result {
             Ok(m) => m.clone(),
@@ -484,7 +520,7 @@ impl Advertisement {
 }
 
 /// Start the BLE thread; like the A2DP side it retries until an adapter shows up.
-pub fn start(name: &str, events: Sender<Event>, status: Handle, data_dir: PathBuf) {
+pub fn start(name: &str, events: Sender<Event>, status: Handle, data_dir: PathBuf, updater: Option<Sender<Job>>) {
     // A 128-bit UUID and the flags leave 9 bytes of the 31-byte advertisement for the name.
     let name: String = name.chars().filter(char::is_ascii).take(7).collect();
     let shared = Arc::new(Shared {
@@ -492,6 +528,8 @@ pub fn start(name: &str, events: Sender<Event>, status: Handle, data_dir: PathBu
         events,
         overrides: data_dir.join("mpradio.conf"),
         result: Mutex::new(String::new()),
+        updater,
+        upload: Mutex::default(),
     });
     let spawned = std::thread::Builder::new().name("ble".into()).spawn(move || {
         let mut last_error = String::new();
@@ -613,10 +651,10 @@ mod tests {
     fn gatt_objects_are_listed_in_handle_order() {
         let objects = managed_objects().unwrap();
         let paths: Vec<&str> = objects.keys().map(|p| p.0.as_str()).collect();
-        assert_eq!(paths, [SERVICE_PATH, CONFIG_PATH, CTL_PATH, STATUS_PATH]);
+        assert_eq!(paths, [SERVICE_PATH, CONFIG_PATH, CTL_PATH, STATUS_PATH, UPDATE_PATH]);
         let handles: Vec<u16> =
             objects.values().map(|ifaces| u16::try_from(&ifaces.values().next().unwrap()["Handle"]).unwrap()).collect();
-        assert_eq!(handles, [SERVICE_HANDLE, CONFIG_HANDLE, CTL_HANDLE, STATUS_HANDLE]);
+        assert_eq!(handles, [SERVICE_HANDLE, CONFIG_HANDLE, CTL_HANDLE, STATUS_HANDLE, UPDATE_HANDLE]);
     }
 
     #[test]

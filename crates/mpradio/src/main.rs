@@ -208,10 +208,10 @@ fn cmd_run(a: Args) -> Result<()> {
     button::spawn(&cfg.button_chip, cfg.button_gpio, tx.clone());
     let bt = if a.bt && cfg.bt_enabled { bt::start(&cfg, tx.clone()) } else { None };
     let status = status::handle();
-    if a.bt && cfg.bt_enabled {
-        ble::start(&cfg.bt_name, tx.clone(), status.clone(), a.data_dir.clone());
-    }
     let updater = updater::start(&a.data_dir, status.clone());
+    if a.bt && cfg.bt_enabled {
+        ble::start(&cfg.bt_name, tx.clone(), status.clone(), a.data_dir.clone(), updater.clone());
+    }
     let mut eng = engine::Engine::new(
         cfg,
         out,

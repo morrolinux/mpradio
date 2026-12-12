@@ -16,8 +16,9 @@
 //! there the supervisor goes back to the previous one.
 //!
 //! Updates come from the USB stick (a `.mpu` file in its root: installed by
-//! itself, whoever holds the stick owns the radio) or from the network (looked
-//! up daily, installed only on request). Both must be signed, see
+//! itself, whoever holds the stick owns the radio), from the network (looked
+//! up daily, installed only on request) or from the phone over Bluetooth (see
+//! [`Upload`]). All must be signed, see
 //! [`mpradio_update`].
 
 use std::io::Read;
@@ -51,7 +52,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// Frames written since the last output error, counted by the engine.
 pub static HEALTHY_FRAMES: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Job {
     /// A stick was mounted here.
     Stick(PathBuf),
@@ -59,13 +60,77 @@ pub enum Job {
     Check,
     /// Download and install the latest release.
     Install,
+    /// Install this update file, sent by the phone.
+    File(Vec<u8>),
+}
+
+/// An update file being received from the phone, in pieces.
+///
+/// Every message starts with a little-endian u32. `u32::MAX` announces a file:
+/// JSON `{"size":N,"id":"..."}` follows. Anything else is the offset of the
+/// data that follows. Pieces are sent without waiting for an answer; the phone
+/// reads [`Upload::reply`] now and then, and goes on from `have`. So a lost
+/// piece, or one cut to the connection's MTU, only costs sending it again, and
+/// announcing the same file (`id`) after a disconnection resumes it.
+#[derive(Default)]
+pub struct Upload {
+    id: String,
+    size: usize,
+    data: Vec<u8>,
+    /// Complete and handed over.
+    done: bool,
+    error: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Announce {
+    size: usize,
+    id: String,
+}
+
+impl Upload {
+    /// Returns the file once it is complete.
+    pub fn receive(&mut self, message: &[u8]) -> Option<Vec<u8>> {
+        let (head, body) = message.split_first_chunk::<4>()?;
+        let offset = u32::from_le_bytes(*head);
+        if offset == u32::MAX {
+            match serde_json::from_slice::<Announce>(body) {
+                Ok(a) if a.size == 0 || a.size > mpradio_update::FILE_MAX => self.reject("bad file size"),
+                Ok(a) if a.id == self.id && a.size == self.size && !self.done => {}
+                Ok(a) => *self = Upload { id: a.id, size: a.size, ..Default::default() },
+                Err(_) => self.reject("bad request"),
+            }
+            return None;
+        }
+        if self.done || offset as usize != self.data.len() || self.data.len() + body.len() > self.size {
+            return None;
+        }
+        self.data.extend_from_slice(body);
+        if self.size == 0 || self.data.len() < self.size {
+            return None;
+        }
+        self.done = true;
+        Some(std::mem::take(&mut self.data))
+    }
+
+    pub fn reject(&mut self, error: &str) {
+        *self = Upload { error: error.into(), ..Default::default() };
+    }
+
+    pub fn reply(&self) -> Vec<u8> {
+        let have = if self.done { self.size } else { self.data.len() };
+        serde_json::json!({"id": self.id, "size": self.size, "have": have, "error": self.error})
+            .to_string()
+            .into_bytes()
+    }
 }
 
 /// Shown by the remote.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
     /// "" (nothing to say), "latest" (up to date), "available", "downloading", "installing",
-    /// "restarting", "failed" (rolled back) or "error".
+    /// "restarting", "trial" (new version, not confirmed yet), "updated"
+    /// (confirmed), "failed" (rolled back) or "error".
     pub state: &'static str,
     /// The version `state` is about.
     pub version: String,
@@ -233,12 +298,16 @@ impl Updater {
 
     fn run(&self, slot: &str, rx: &Receiver<Job>) {
         if slot == "new" {
+            self.show("trial", running(), "");
             // Jobs wait too: installing now would discard an unproven version's tries.
             while HEALTHY_FRAMES.load(Ordering::Relaxed) < TRIAL_FRAMES {
                 std::thread::sleep(Duration::from_secs(1));
             }
             match self.slots.confirm() {
-                Ok(()) => log::info!("updates: {} works, confirmed", running()),
+                Ok(()) => {
+                    log::info!("updates: {} works, confirmed", running());
+                    self.show("updated", running(), "");
+                }
                 Err(e) => log::error!("updates: cannot confirm {}: {e:#}", running()),
             }
         }
@@ -265,11 +334,11 @@ impl Updater {
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            log::info!("updates: {job:?}");
             let done = match &job {
                 Job::Stick(root) => self.install_from_stick(root),
                 Job::Check => self.check(),
                 Job::Install => self.install_latest(),
+                Job::File(data) => self.install_received(data),
             };
             if let Err(e) = done {
                 log::error!("updates: {e:#}");
@@ -314,6 +383,12 @@ impl Updater {
         let data = download(FILE)?;
         self.show("installing", "", "");
         self.install(&data)
+    }
+
+    fn install_received(&self, data: &[u8]) -> Result<()> {
+        log::info!("updates: received {} bytes over Bluetooth", data.len());
+        self.show("installing", "", "");
+        self.install(data)
     }
 
     fn install(&self, data: &[u8]) -> Result<()> {
@@ -405,6 +480,34 @@ mod tests {
         assert_eq!(files(&s), ["current", "mpradio-2.4.0-cc"]);
         assert_eq!(std::fs::read(s.dir.join("current")).unwrap(), b"2.4.0cc");
         std::fs::remove_dir_all(s.dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn receives_files_in_pieces() {
+        let piece = |at: u32, data: &[u8]| [&at.to_le_bytes()[..], data].concat();
+        let announce = |size: usize, id: &str| piece(u32::MAX, format!(r#"{{"size":{size},"id":"{id}"}}"#).as_bytes());
+        let have = |u: &Upload| serde_json::from_slice::<serde_json::Value>(&u.reply()).unwrap()["have"].as_u64();
+        let mut u = Upload::default();
+        assert!(u.receive(&piece(0, b"x")).is_none(), "not announced");
+        assert!(u.receive(b"").is_none());
+        u.receive(&announce(6, "a"));
+        assert!(u.receive(&piece(0, b"ab")).is_none());
+        u.receive(&piece(4, b"ef")); // 2..4 was lost
+        u.receive(&piece(0, b"ab")); // repeated
+        assert_eq!(have(&u), Some(2));
+        u.receive(&announce(6, "a")); // reconnected
+        assert_eq!(have(&u), Some(2));
+        u.receive(&piece(2, b"cdefg")); // longer than announced
+        assert_eq!(have(&u), Some(2));
+        assert_eq!(u.receive(&piece(2, b"cdef")).as_deref(), Some(&b"abcdef"[..]));
+        assert_eq!(have(&u), Some(6));
+        assert!(u.receive(&piece(6, b"")).is_none(), "handed over once");
+        u.receive(&announce(6, "a")); // again: it was refused, say
+        assert_eq!(have(&u), Some(0));
+        u.receive(&announce(6, "b"));
+        u.receive(&announce(mpradio_update::FILE_MAX + 1, "c"));
+        assert!(String::from_utf8(u.reply()).unwrap().contains("bad file size"));
+        assert!(u.receive(&piece(0, b"x")).is_none());
     }
 
     #[test]
