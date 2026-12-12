@@ -269,7 +269,7 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   riletto ogni 3 s. App: la ricerca è un pulsante (lente, in basso a sinistra) che apre un campo sopra la coda, non più una scheda.
   Pausa (app, pulsante, `ctl`): mentre suona il telefono va al telefono, poi riparte la chiavetta (voluto: in auto si
   ascolta la chiavetta e il telefono interviene solo per gli avvisi del navigatore). Provata con test automatici; la 2.2.1 è installata sul Pi 1 (via ssh) e confermata funzionante dall'utente.
-  L'app si ricollega da sola se perde la radio, e all'apertura se il browser ha `getDevices()` (in Chrome può essere
-  dietro un flag): provato solo in Chromium con una radio simulata.
+  L'app si ricollega da sola se perde la radio, e all'apertura se il browser ha `getDevices()` (in Chrome serve il flag
+  `enable-experimental-web-platform-features`, vedi README): all'apertura confermato dall'utente sul Pixel 8.
   Trovati e non corretti (stanno nell'immagine): `S02mpradio stop` non ferma un mpradio installato via OTA (il
   processo si chiama `current`); `bluetoothd` è crollato una volta alla chiusura di mpradio e nessuno lo riavvia.

@@ -29,6 +29,7 @@ speaker** for your phone, and broadcasts it on FM.
   Playlists are kept on the radio, in `/data/mpradio/playlists.json`.
   Settings are saved to `/data/mpradio/mpradio.conf` (overrides the stick) and applied at once;
   protocol in `crates/mpradio/src/ble.rs` and `library.rs`, page in `remote/`
+  (see [Connecting the remote automatically](#connecting-the-remote-automatically))
 - Updates of mpradio without reflashing the SD card, from the USB stick or the network,
   with automatic rollback (see [Updating](#updating))
 - Log: `tail -f /run/mpradio/mpradio.log` (ssh); every 30 s a CPU load line
@@ -45,6 +46,20 @@ the Zero and Zero W share the same image but have not been tested.
 
 > SSH is enabled on the Ethernet port with a public password (`root` / `mpradio`):
 > do not connect the Pi to a network you do not trust.
+
+## Connecting the remote automatically
+
+While its page is open, the remote connects again by itself whenever it loses the radio. To also
+connect when it is opened, without tapping Connect and choosing the radio each time, Chrome must
+be allowed to remember the radio, which is still an experimental feature:
+
+1. open `chrome://flags/#enable-experimental-web-platform-features` in Chrome on the phone;
+2. set it to **Enabled** and restart Chrome;
+3. open the remote and tap Connect one last time.
+
+The flag turns on Chrome's other experimental web features too, for every site. Without it
+everything else in the remote works the same. After tapping Disconnect, the remote stays
+disconnected until you tap Connect or open it again.
 
 ## Updating
 
