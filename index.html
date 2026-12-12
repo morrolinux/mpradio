@@ -223,9 +223,14 @@ function log(msg, cls = "") {
 const errText = (e) => String(e?.message || e);
 
 // Android runs one GATT operation at a time: queue them all.
+// Neither an operation nor a connection is sure to ever end when the radio
+// goes away: do not wait forever.
 let queue = Promise.resolve();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const within = (ms, promise) =>
+  Promise.race([promise, sleep(ms).then(() => { throw new Error("The radio does not answer"); })]);
 function gatt(op) {
-  const run = queue.then(op);
+  const run = queue.then(() => within(15_000, op()));
   queue = run.catch(() => {});
   return run;
 }
@@ -573,12 +578,14 @@ function drag(e, li, list) {
   grip.onpointerup = grip.onpointercancel = end;
 }
 
+let manual = false; // the user is connecting: do not get in the way
 async function connect() {
   if (!navigator.bluetooth) {
     log("Web Bluetooth is not available: use Chrome on Android, over https or localhost.", "err");
     return;
   }
   try {
+    manual = true;
     device = await navigator.bluetooth.requestDevice({
       filters: [{ services: [SERVICE] }, { namePrefix: "MPRadio" }],
       optionalServices: [SERVICE],
@@ -590,9 +597,18 @@ async function connect() {
   }
 }
 
+let attempt = 0;
 async function attach() {
+  const mine = ++attempt, target = device;
   log("Connecting…");
-  const svc = await (await device.gatt.connect()).getPrimaryService(SERVICE);
+  let svc;
+  try {
+    svc = await within(20_000, target.gatt.connect().then((g) => g.getPrimaryService(SERVICE)));
+  } catch (e) {
+    if (mine === attempt) target.gatt.disconnect(); // also gives up a pending connection
+    throw e;
+  }
+  if (mine !== attempt) throw new Error("Connecting again");
   for (const [name, uuid] of Object.entries({ CONFIG, CTL, STATUS }))
     chars[name] = await svc.getCharacteristic(uuid);
   // Radios up to 2.0.0 do not have it.
@@ -619,7 +635,6 @@ async function attach() {
 
 // ---- Updates sent by the phone: the radio needs no network.
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let phoneUpdate = null; // { data, version, id }, ready to send
 let sending = null; // { stop }
 
@@ -770,17 +785,25 @@ async function awaitRestart(version) {
     await sleep(300);
   }
   $("#phone-info").textContent = "The radio is restarting…";
+  manual = false;
+  radio = {}; // what it was before the restart
+  const updated = () => device.gatt.connected && radio.version === version;
   await sleep(6000);
-  while (Date.now() < end) {
-    try {
-      if (device.gatt.connected) device.gatt.disconnect();
-      await sleep(1000);
-      await attach();
-      if (radio.version === version) { bannerText = `The radio now has ${version}`; return; }
-    } catch { /* not back yet */ }
-    await sleep(3000);
+  for (let tries = 1; Date.now() < end && !updated(); tries++) {
+    if (!manual) {
+      $("#phone-info").textContent = `Reconnecting to the radio (${tries})… You can also tap Connect.`;
+      try {
+        if (device.gatt.connected) device.gatt.disconnect();
+        await sleep(1000);
+        if (!manual) await attach();
+      } catch { /* not back yet */ }
+    }
+    if (!updated()) await sleep(2000);
   }
-  throw new Error(radio.version ? `The radio still has ${radio.version}` : "The radio did not come back");
+  if (!updated()) {
+    throw new Error(radio.version ? `The radio still has ${radio.version}` : "Could not reconnect: tap Connect to see if the radio was updated");
+  }
+  bannerText = `The radio now has ${version}`;
 }
 
 async function save() {
