@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -41,86 +41,167 @@
   button.primary { background: var(--accent); color: #111; width: 100%; }
   button.link { background: none; color: var(--muted); font-weight: 400; width: 100%; }
   button:disabled { opacity: .4; cursor: default; }
-  #log { font-size: 14px; color: var(--muted); min-height: 1.4em; margin: 6px 2px 12px; }
-  #log.ok { color: var(--ok); } #log.err { color: var(--err); }
+  [hidden] { display: none !important; }
+  body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  header h1 { flex: 1; margin: 0; }
+  button.icon { background: none; padding: 8px 12px; font-size: 22px; line-height: 1; }
+  button.small { padding: 8px 12px; font-size: 14px; }
+  button.danger { color: var(--err); }
+  .bar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+  .bar h2 { flex: 1; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { display: flex; align-items: center; border-top: 1px solid var(--line); background: var(--bg); }
+  .list li.sep { justify-content: space-between; border: 0; padding: 12px 0 6px; color: var(--muted); font-size: 13px; }
+  .list li.drag { background: var(--card); opacity: .8; }
+  .item { flex: 1; min-width: 0; background: none; border-radius: 0; text-align: left; font-weight: 400; padding: 10px 4px; }
+  .item span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .sub { font-size: 13px; color: var(--muted); }
+  .grip { touch-action: none; cursor: grab; color: var(--muted); padding: 12px 10px 12px 4px; user-select: none; }
+  .more { padding: 16px; text-align: center; color: var(--muted); font-size: 14px; }
+  .search { width: 100%; padding: 12px; margin-bottom: 8px; }
+  nav {
+    position: fixed; inset: auto 0 0; display: flex; justify-content: center; background: var(--card);
+    border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+  }
+  nav button { flex: 1; max-width: 160px; background: none; border-radius: 0; padding: 16px 8px; color: var(--muted); }
+  nav button[aria-selected=true] { color: var(--accent); box-shadow: inset 0 2px var(--accent); }
+  dialog { border: 0; padding: 16px; color: var(--text); background: var(--bg); max-width: none; max-height: none; }
+  dialog::backdrop { background: #000a; }
+  #settings { margin: 0; height: 100dvh; width: min(100vw, 420px); border-right: 1px solid var(--line); overscroll-behavior: contain; }
+  #sheet { margin: auto auto 0; width: min(100vw, 480px); max-height: 80dvh; background: var(--card); border-radius: 16px 16px 0 0; }
+  #sheet button { display: block; width: 100%; text-align: left; background: none; font-weight: 400; border-radius: 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .log { font-size: 14px; color: var(--muted); min-height: 1.4em; margin: 6px 2px 12px; }
+  .log.ok { color: var(--ok); } .log.err { color: var(--err); }
   .freq { font-size: 28px; font-weight: 700; width: 100%; text-align: center; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   fieldset:disabled { opacity: .5; }
 </style>
 </head>
 <body>
-  <h1><span class="dot" id="dot"></span> MPRadio</h1>
-  <button class="primary" id="connect">Connetti</button>
-  <div id="log"></div>
+  <header>
+    <button class="icon" id="menu" aria-label="Settings">☰</button>
+    <h1><span class="dot" id="dot"></span> MPRadio</h1>
+    <button class="small" id="connect">Connect</button>
+  </header>
+  <div class="log" role="status"></div>
+
+  <section id="banner" hidden>
+    <div id="phone-info"></div>
+    <progress id="phone-progress" max="1" value="0" style="width:100%" hidden></progress>
+    <div class="row" style="margin-top:8px">
+      <button class="update-now" hidden>Update</button>
+      <button id="phone-stop" hidden>Stop</button>
+      <button id="banner-close" hidden>OK</button>
+    </div>
+  </section>
 
   <fieldset id="ui" disabled>
     <section>
-      <h2>In onda</h2>
+      <h2>On air</h2>
       <div class="title" id="title">–</div>
       <div class="meta" id="meta"></div>
       <div class="row" style="margin-top:12px">
-        <button data-cmd="previous">⏮</button>
-        <button data-cmd="toggle" id="toggle">⏯</button>
-        <button data-cmd="next">⏭</button>
+        <button data-cmd="previous" aria-label="Previous">⏮</button>
+        <button data-cmd="toggle" aria-label="Pause or resume">⏯</button>
+        <button data-cmd="next" aria-label="Next">⏭</button>
       </div>
     </section>
 
+    <div class="more" id="old" hidden>
+      This radio has no queue, search and playlists: they need mpradio 2.2.0.
+      If it is already up to date, turn the phone's Bluetooth off and on and reconnect.
+    </div>
+
+    <main id="tabs">
+      <div data-tab="queue">
+        <div class="bar"><h2 id="queue-title">Up next</h2><button class="small" id="shuffle">Shuffle</button></div>
+        <ul class="list"></ul><div class="more"></div>
+      </div>
+      <div data-tab="search" hidden>
+        <input class="search" id="q" type="search" placeholder="Title, artist, folder…" aria-label="Search tracks" autocomplete="off">
+        <ul class="list"></ul><div class="more"></div>
+      </div>
+      <div data-tab="lists" hidden>
+        <div class="bar"><h2>Playlists</h2><button class="small" id="list-new">New</button></div>
+        <ul class="list"></ul><div class="more"></div>
+      </div>
+      <div data-tab="list" hidden>
+        <div class="bar"><button class="icon" id="list-back" aria-label="Back to the playlists">←</button><h2 id="list-name"></h2></div>
+        <div class="row" style="margin-bottom:12px">
+          <button class="small" id="list-play">Play</button>
+          <button class="small" id="list-queue">Add to queue</button>
+          <button class="small danger" id="list-delete">Delete</button>
+        </div>
+        <ul class="list"></ul><div class="more"></div>
+      </div>
+    </main>
+  </fieldset>
+
+  <nav role="tablist">
+    <button role="tab" data-show="queue" aria-selected="true">Queue</button>
+    <button role="tab" data-show="search" aria-selected="false">Search</button>
+    <button role="tab" data-show="lists" aria-selected="false">Playlists</button>
+  </nav>
+
+  <dialog id="sheet"><div class="title" id="sheet-title"></div><div id="sheet-actions"></div></dialog>
+
+  <dialog id="settings">
+    <div class="bar"><h2>Settings</h2><button class="icon" id="settings-close" aria-label="Close">✕</button></div>
+    <div class="log" role="status"></div>
+    <fieldset id="form" disabled>
     <section>
-      <h2>Frequenza (MHz)</h2>
+      <h2>Frequency (MHz)</h2>
       <input class="freq" type="number" data-key="frequency" min="76" max="108" step="0.1">
     </section>
 
     <section>
       <h2>Audio</h2>
-      <label>Gain chiavetta <input type="number" data-key="storageGain" min="0" max="4" step="0.1"></label>
-      <label>Gain Bluetooth <input type="number" data-key="btGain" min="0" max="4" step="0.1"></label>
+      <label>USB stick gain <input type="number" data-key="storageGain" min="0" max="4" step="0.1"></label>
+      <label>Bluetooth gain <input type="number" data-key="btGain" min="0" max="4" step="0.1"></label>
       <label>Treble (dB) <input type="number" data-key="treble" min="-20" max="20" step="1"></label>
       <label>Limiter <input type="checkbox" data-key="limiter"></label>
       <label>AGC <input type="checkbox" data-key="agc"></label>
     </section>
 
     <section>
-      <h2>Playlist</h2>
+      <h2>Playback</h2>
       <label>Shuffle <input type="checkbox" data-key="shuffle"></label>
-      <label>Playlist persistente <input type="checkbox" data-key="persistentPlaylist"></label>
-      <label>Riprendi brano <input type="checkbox" data-key="resumePlayback"></label>
-      <label>Formati <input type="text" data-key="fileFormat" maxlength="32"></label>
+      <label>Remember the queue <input type="checkbox" data-key="persistentPlaylist"></label>
+      <label>Resume the track <input type="checkbox" data-key="resumePlayback"></label>
+      <label>Formats <input type="text" data-key="fileFormat" maxlength="32"></label>
     </section>
 
     <section>
       <h2>RDS</h2>
-      <label>Nome stazione <input type="text" data-key="stationName" maxlength="8"></label>
+      <label>Station name <input type="text" data-key="stationName" maxlength="8"></label>
       <label>Pattern <input type="text" data-key="rdsPattern" maxlength="64"></label>
-      <label>Scorri nel PS <input type="checkbox" data-key="scrollPs"></label>
-      <label>Intervallo (s) <input type="number" data-key="updateInterval" min="1" max="60" step="1"></label>
-      <label>Salto caratteri <input type="number" data-key="charsJump" min="1" max="8" step="1"></label>
+      <label>Scroll in the PS <input type="checkbox" data-key="scrollPs"></label>
+      <label>Interval (s) <input type="number" data-key="updateInterval" min="1" max="60" step="1"></label>
+      <label>Characters per step <input type="number" data-key="charsJump" min="1" max="8" step="1"></label>
       <label>PTY <input type="number" data-key="pty" min="0" max="31" step="1"></label>
     </section>
 
     <section>
-      <h2>Aggiornamenti</h2>
+      <h2>Updates</h2>
       <div id="version">–</div>
       <div class="meta" id="update"></div>
-      <label>Controlla ogni giorno <input type="checkbox" data-key="checkUpdates"></label>
-      <div class="row">
-        <button data-cmd="check-update">Controlla ora</button>
-        <button id="update-install" hidden>Installa</button>
+      <div class="row" style="margin-top:12px">
+        <button id="update-check">Check now</button>
+        <button class="update-now" hidden>Update</button>
       </div>
-      <div id="phone" hidden>
-        <div class="meta" id="phone-info" style="margin-top:12px">Anche con la radio senza rete, via Bluetooth:</div>
-        <progress id="phone-progress" max="1" value="0" style="width:100%" hidden></progress>
-        <div class="row">
-          <button id="phone-send" hidden></button>
-          <button id="phone-pick">Invia un file…</button>
-          <button id="phone-stop" hidden>Interrompi</button>
-        </div>
+      <details style="margin-top:12px">
+        <summary class="meta">Advanced</summary>
+        <label>Radio checks by itself when on a network <input type="checkbox" data-key="checkUpdates"></label>
+        <button id="phone-pick" hidden>Send a file…</button>
         <input type="file" id="phone-file" hidden>
-      </div>
+      </details>
     </section>
 
-    <button class="primary" id="save">Applica</button>
-    <button class="link" id="reset">Ripristina le impostazioni della chiavetta</button>
-  </fieldset>
+    <button class="primary" id="save">Apply</button>
+    <button class="link" id="reset">Reset to the USB stick's settings</button>
+    </fieldset>
+  </dialog>
 
 <script>
 // Keep in sync with crates/mpradio/src/ble.rs
@@ -129,12 +210,16 @@ const CONFIG  = "5e6d7001-0b5e-4c2a-9d1f-6d7072616469";
 const CTL     = "5e6d7002-0b5e-4c2a-9d1f-6d7072616469";
 const STATUS  = "5e6d7003-0b5e-4c2a-9d1f-6d7072616469";
 const UPDATE  = "5e6d7005-0b5e-4c2a-9d1f-6d7072616469"; // see Upload in crates/mpradio/src/updater.rs
+const TRACKS  = "5e6d7004-0b5e-4c2a-9d1f-6d7072616469"; // requests: crates/mpradio/src/library.rs
 
 const $ = (s) => document.querySelector(s);
 const enc = new TextEncoder(), dec = new TextDecoder();
 let device, chars = {}, loaded = {}, busy = false, configTimer;
 
-function log(msg, cls = "") { const el = $("#log"); el.textContent = msg; el.className = cls; }
+// Shown both in the page and in the settings, which cover it.
+function log(msg, cls = "") {
+  for (const el of document.querySelectorAll(".log")) { el.textContent = msg; el.className = `log ${cls}`; }
+}
 const errText = (e) => String(e?.message || e);
 
 // Android runs one GATT operation at a time: queue them all.
@@ -147,55 +232,62 @@ function gatt(op) {
 
 function setConnected(on) {
   $("#dot").classList.toggle("on", on);
-  $("#ui").disabled = !on;
-  $("#connect").textContent = on ? "Disconnetti" : "Connetti";
+  $("#ui").disabled = $("#form").disabled = !on;
+  $("#connect").textContent = on ? "Disconnect" : "Connect";
 }
 
 const fields = () => document.querySelectorAll("[data-key]");
 const readField = (el) => el.type === "checkbox" ? String(el.checked) : el.value.trim();
 
-function fillForm(cfg) {
-  loaded = {};
+// Fields edited but not applied yet are left alone, unless `all`.
+function fillForm(cfg, all) {
   for (const el of fields()) {
-    const v = cfg[el.dataset.key];
+    const key = el.dataset.key, v = cfg[key];
     if (v === undefined) continue;
+    if (!all && key in loaded && readField(el) !== loaded[key]) continue;
     if (el.type === "checkbox") el.checked = v === true; else el.value = v;
-    loaded[el.dataset.key] = readField(el);
+    loaded[key] = readField(el);
   }
 }
 
+let lastResult, queueRev;
 function showStatus(s) {
-  $("#title").textContent = s.title || (s.source === "idle" ? "In attesa di una sorgente" : "–");
-  const src = { storage: "Chiavetta", bluetooth: "Bluetooth", idle: "Nessuna sorgente" }[s.source] || s.source;
-  $("#meta").textContent = [s.artist, `${src} · ${s.frequency} MHz`, s.paused ? "in pausa" : ""].filter(Boolean).join(" — ");
+  $("#title").textContent = s.title || (s.source === "idle" ? (s.paused ? "Paused" : "Waiting for a source") : "–");
+  const src = { storage: "USB stick", bluetooth: "Bluetooth", idle: "No source" }[s.source] || s.source;
+  $("#meta").textContent = [s.artist, `${src} · ${s.frequency} MHz`, s.paused ? "paused" : ""].filter(Boolean).join(" — ");
   showUpdate(s);
-  if (s.result) log(s.result, s.result.startsWith("error") ? "err" : "ok");
+  // The radio repeats its last result in every status.
+  if (s.result && s.result !== lastResult && s.result !== "ok") log(s.result, s.result.startsWith("error") ? "err" : "ok");
+  lastResult = s.result;
+  if (s.queue !== queueRev) {
+    queueRev = s.queue;
+    lists.queue.invalidate();
+  }
 }
 
 let radio = {};
 function showUpdate(s) {
   const u = s.update || {};
-  radio = { version: s.version, ...u };
+  radio = { version: s.version, update: u };
   showPhoneUpdate();
-  $("#version").textContent = s.version ? `mpradio ${s.version}` : "Versione senza aggiornamenti automatici";
+  $("#version").textContent = s.version ? `mpradio ${s.version}` : "This version cannot update itself";
   $("#update").textContent = {
-    latest: "È la versione più recente",
-    available: `Disponibile la ${u.version}`,
-    downloading: "Scarico l'aggiornamento…",
-    installing: "Installo l'aggiornamento…",
-    restarting: `Riavvio con la ${u.version}: riconnettiti tra qualche secondo`,
-    trial: `In prova la ${u.version}: tieni accesa la radio per un minuto`,
-    updated: `Aggiornata alla ${u.version}`,
-    failed: `La ${u.version} non funzionava: ripristinata la versione precedente`,
-    error: `Errore: ${u.error}`,
-  }[u.state] || "";
-  $("#update-install").hidden = u.state !== "available";
+    downloading: "Downloading the update…",
+    installing: "Installing the update…",
+    restarting: `Restarting with ${u.version}: reconnect in a few seconds`,
+    trial: `Trying ${u.version}: keep the radio on for a minute`,
+    updated: `Updated to ${u.version}`,
+    failed: `${u.version} did not work: went back to the previous version`,
+    error: u.error === "no network" ? "" : `Error: ${u.error}`,
+  }[u.state] || updateNote();
 }
 
 const readJson = (ch) => gatt(() => ch.readValue()).then((v) => JSON.parse(dec.decode(v)));
 
-async function loadConfig() {
-  if (!busy) fillForm(await readJson(chars.CONFIG));
+async function loadConfig(all = false) {
+  if (busy) return;
+  const cfg = await readJson(chars.CONFIG);
+  if (!busy) fillForm(cfg, all);
 }
 
 // Fires for notifications AND for our own readValue() of the status: never
@@ -203,13 +295,287 @@ async function loadConfig() {
 function onStatus(e) {
   try { showStatus(JSON.parse(dec.decode(e.target.value))); } catch { return; }
   // The radio changed: the settings may have too (a save, a reset).
+  if (!$("#settings").open) return; // read when they are opened
   clearTimeout(configTimer);
   configTimer = setTimeout(() => loadConfig().catch(() => {}), 300);
 }
 
+// Ask the radio about tracks: write the request, read the reply.
+let requestId = Math.floor(Math.random() * 1e9);
+async function ask(req) {
+  if (!chars.TRACKS) throw new Error("This radio needs an update");
+  const isRead = "from" in req;
+  const reply = await gatt(async () => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const i = ++requestId;
+      await chars.TRACKS.writeValueWithResponse(enc.encode(JSON.stringify({ i, ...req })));
+      let r;
+      try { r = JSON.parse(dec.decode(await chars.TRACKS.readValue())); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+      if (r?.i === i) return r;
+      // Another phone's reply took the place of ours. A change was made anyway.
+      if (!isRead) return {};
+    }
+    throw new Error("The radio is busy, try again");
+  });
+  if (reply.error) throw new Error(reply.error[0].toUpperCase() + reply.error.slice(1));
+  return reply;
+}
+
+async function act(req, done) {
+  try {
+    await ask(req);
+    if (done) log(done, "ok");
+    return true;
+  } catch (e) {
+    log(errText(e), "err");
+    // Ids may be stale: list everything again.
+    if (req.lib !== undefined) for (const l of Object.values(lists)) l.invalidate();
+    return false;
+  }
+}
+
+let dragging = false, currentTab = "queue";
+
+// A list read from the radio one page at a time while scrolling.
+class List {
+  constructor(tab, { request, row, empty, after }) {
+    Object.assign(this, { tab, request, row, empty, after, items: [], next: 0, stale: true, run: 0, loading: false });
+    this.root = $(`[data-tab=${tab}]`);
+    this.ul = this.root.querySelector("ul");
+    this.foot = this.root.querySelector("ul + .more");
+    new IntersectionObserver(([e]) => e.isIntersecting && this.more(), { rootMargin: "300px" }).observe(this.foot);
+  }
+
+  clear() { this.run++; this.loading = false; this.items = []; this.next = 0; this.stale = true; this.ul.replaceChildren(); this.foot.textContent = ""; }
+
+  invalidate() {
+    this.stale = true;
+    if (currentTab === this.tab && !dragging) this.reload();
+  }
+
+  // Read again at least as much as is on screen, then swap it in.
+  reload() {
+    const seen = [...this.ul.querySelectorAll(".track")].filter((el) => el.getBoundingClientRect().top < innerHeight).length;
+    this.stale = false;
+    return this.read([], 0, seen);
+  }
+
+  more() {
+    if (this.loading || this.stale || this.next === null || dragging) return;
+    return this.read(this.items, this.next, this.items.length + 20);
+  }
+
+  async read(items, from, atLeast) {
+    if (!chars.TRACKS) return;
+    const run = ++this.run;
+    this.loading = true;
+    if (!this.items.length) this.foot.textContent = "Loading…";
+    try {
+      let r;
+      do {
+        r = await ask({ ...this.request(), from });
+        if (run !== this.run) return; // superseded
+        items = items.concat(r.items);
+        from = r.next;
+      } while (from !== null && items.length < atLeast);
+      if (dragging) { this.stale = true; return; }
+      Object.assign(this, { items, next: from, lib: r.lib, info: r });
+      this.render();
+    } catch (e) {
+      if (run !== this.run) return;
+      this.stale = true;
+      this.foot.textContent = "";
+      log(errText(e), "err");
+    } finally {
+      if (run === this.run) this.loading = false;
+    }
+    // Still room on screen: the observer only fires when the end appears.
+    if (run === this.run && !this.stale && this.next !== null && this.foot.getBoundingClientRect().top < innerHeight + 300
+        && currentTab === this.tab) this.more();
+  }
+
+  render() {
+    this.ul.replaceChildren(...this.items.map((it, i) => this.row(it, i, this)));
+    this.foot.textContent = this.next !== null ? "Loading…" : this.items.length ? "" : this.empty;
+    this.after?.(this);
+  }
+}
+
+function element(tag, cls, text = "") {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  return el;
+}
+
+function itemRow(name, sub, onclick) {
+  const li = element("li", "track"), b = element("button", "item");
+  b.append(element("span", "", name), element("span", "sub", sub));
+  b.onclick = onclick;
+  li.append(b);
+  return li;
+}
+
+const trackRow = (extra) => ([id, name, folder], _i, list) =>
+  itemRow(name, folder, () => trackSheet({ id, name, lib: list.lib }, extra));
+
+function queueRow([id, name, folder], i, list) {
+  const li = itemRow(name, folder, () => trackSheet({ id, name, lib: list.lib }, "queue"));
+  li.dataset.id = id;
+  const grip = element("span", "grip", "≡");
+  grip.setAttribute("aria-hidden", "true");
+  grip.onpointerdown = (e) => drag(e, li, list);
+  li.prepend(grip);
+  return li;
+}
+
+const lists = {
+  queue: new List("queue", {
+    request: () => ({ op: "queue" }),
+    row: queueRow,
+    empty: "The queue is empty: plug in a USB stick with some music.",
+    after(l) {
+      const { total, pinned } = l.info, rows = l.ul.querySelectorAll(".track");
+      $("#queue-title").textContent = total ? `Up next · ${total}` : "Up next";
+      if (!pinned) return;
+      const mine = element("li", "sep", "Picked by you"), clear = element("button", "small", "Clear");
+      clear.onclick = () => confirm("Remove the tracks you picked from the queue?") && act({ op: "clear" });
+      mine.append(clear);
+      l.ul.prepend(mine);
+      rows[pinned]?.before(element("li", "sep", "Then, from the library"));
+    },
+  }),
+  search: new List("search", {
+    request: () => ({ op: "search", q: $("#q").value.trim().slice(0, 100) }),
+    row: trackRow(),
+    empty: "No tracks found.",
+  }),
+  lists: new List("lists", {
+    request: () => ({ op: "lists" }),
+    row: ([name, n]) => itemRow(name, n === 1 ? "1 track" : `${n} tracks`, () => openList(name)),
+    empty: "No playlists: create one, then add tracks from the search.",
+  }),
+  list: new List("list", {
+    request: () => ({ op: "list", name: openedList }),
+    row: trackRow("list"),
+    empty: "No tracks: add them from the search or the queue.",
+  }),
+};
+
+let openedList = "";
+function openList(name) {
+  openedList = name;
+  $("#list-name").textContent = name;
+  lists.list.clear();
+  show("list");
+}
+
+function show(tab) {
+  currentTab = tab;
+  for (const el of document.querySelectorAll("[data-tab]")) el.hidden = el.dataset.tab !== tab;
+  for (const b of document.querySelectorAll("[data-show]"))
+    b.setAttribute("aria-selected", b.dataset.show === (tab === "list" ? "lists" : tab));
+  scrollTo(0, 0);
+  if (lists[tab].stale) lists[tab].reload();
+}
+
+function sheet(title, actions) {
+  $("#sheet-title").textContent = title;
+  $("#sheet-actions").replaceChildren(...actions.map(([text, run, cls = ""]) => {
+    const b = element("button", cls, text);
+    b.onclick = () => { $("#sheet").close(); run?.(); };
+    return b;
+  }));
+  if (!$("#sheet").open) $("#sheet").showModal();
+}
+
+function trackSheet({ id, lib, name }, where) {
+  const on = (op, done) => () => act({ op, lib, id }, done);
+  const actions = [
+    ["Play now", on("play")],
+    ["Play next", on("next", "Will play next")],
+    [where === "queue" ? "Move after my other picks" : "Add to queue", on("add", "Added to the queue")],
+    ["Add to a playlist…", () => listSheet({ id, lib, name })],
+  ];
+  if (where === "queue") actions.push(["Remove from the queue", on("remove"), "danger"]);
+  if (where === "list") actions.push(["Remove from the playlist", async () => {
+    await act({ op: "listremove", name: openedList, lib, id });
+    lists.lists.stale = true;
+    lists.list.invalidate();
+  }, "danger"]);
+  sheet(name, [...actions, ["Cancel"]]);
+}
+
+async function listSheet(track) {
+  const names = [];
+  try {
+    for (let from = 0; from !== null;) {
+      const r = await ask({ op: "lists", from });
+      names.push(...r.items.map(([n]) => n));
+      from = r.next;
+    }
+  } catch (e) { log(errText(e), "err"); return; }
+  const add = async (name) => {
+    if (!name) return;
+    await act({ op: "listadd", name, lib: track.lib, id: track.id }, `Added to ${name}`);
+    lists.lists.stale = lists.list.stale = true;
+    if (currentTab.startsWith("list")) lists[currentTab].reload();
+  };
+  sheet(`Add "${track.name}" to…`, [
+    ...names.map((n) => [n, () => add(n)]),
+    ["New playlist…", async () => add(await newList())],
+    ["Cancel"],
+  ]);
+}
+
+async function newList() {
+  const name = prompt("Playlist name")?.trim().slice(0, 32).trim();
+  if (!name || !await act({ op: "listnew", name }, `Created ${name}`)) return null;
+  lists.lists.invalidate();
+  return name;
+}
+
+// Reorder the queue by dragging a row's handle.
+function drag(e, li, list) {
+  if (dragging || !e.isPrimary || $("#ui").disabled) return;
+  e.preventDefault();
+  dragging = true;
+  const grip = e.target, before = li.previousElementSibling, rows = () => [...list.ul.querySelectorAll(".track")];
+  const start = rows().indexOf(li);
+  let y = e.clientY, frame;
+  grip.setPointerCapture(e.pointerId);
+  li.classList.add("drag");
+  const step = () => {
+    if (y < 80) scrollBy(0, -8); else if (y > innerHeight - 140) scrollBy(0, 8);
+    const prev = li.previousElementSibling, next = li.nextElementSibling;
+    const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    // Move the neighbour, not the row: taken out of the page it would lose the pointer.
+    if (prev && y < mid(prev)) li.after(prev); else if (next && y > mid(next)) li.before(next);
+    frame = requestAnimationFrame(step);
+  };
+  frame = requestAnimationFrame(step);
+  grip.onpointermove = (ev) => { y = ev.clientY; };
+  const end = async (ev) => {
+    cancelAnimationFrame(frame);
+    grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+    li.classList.remove("drag");
+    const all = rows(), at = all.indexOf(li);
+    dragging = false;
+    if (ev.type === "pointerup" && at !== start) {
+      const after = at ? Number(all[at - 1].dataset.id) : null;
+      await act({ op: "move", lib: list.lib, id: Number(li.dataset.id), after });
+      list.invalidate();
+    } else {
+      if (before) before.after(li); else list.ul.prepend(li);
+      if (list.stale) list.reload();
+    }
+  };
+  grip.onpointerup = grip.onpointercancel = end;
+}
+
 async function connect() {
   if (!navigator.bluetooth) {
-    log("Web Bluetooth non disponibile: usa Chrome su Android, da https o localhost.", "err");
+    log("Web Bluetooth is not available: use Chrome on Android, over https or localhost.", "err");
     return;
   }
   try {
@@ -217,7 +583,7 @@ async function connect() {
       filters: [{ services: [SERVICE] }, { namePrefix: "MPRadio" }],
       optionalServices: [SERVICE],
     });
-    device.addEventListener("gattserverdisconnected", () => { setConnected(false); log("Disconnesso"); });
+    device.addEventListener("gattserverdisconnected", () => { setConnected(false); log("Disconnected"); });
     await attach();
   } catch (e) {
     log(errText(e), "err");
@@ -225,19 +591,30 @@ async function connect() {
 }
 
 async function attach() {
-  log("Connessione…");
+  log("Connecting…");
   const svc = await (await device.gatt.connect()).getPrimaryService(SERVICE);
   for (const [name, uuid] of Object.entries({ CONFIG, CTL, STATUS }))
     chars[name] = await svc.getCharacteristic(uuid);
   // Radios up to 2.0.0 do not have it.
   chars.UPDATE = await svc.getCharacteristic(UPDATE).catch((e) => { if (e.name !== "NotFoundError") throw e; });
-  $("#phone").hidden = !chars.UPDATE;
+  $("#phone-pick").hidden = !chars.UPDATE;
+  if (Date.now() - fetched > 600_000) fetchUpdate();
+  // Nor, up to 2.1.0, this one.
+  chars.TRACKS = await svc.getCharacteristic(TRACKS).catch((e) => { if (e.name !== "NotFoundError") throw e; });
+  $("#old").hidden = !!chars.TRACKS;
+  $("#tabs").hidden = !chars.TRACKS;
   chars.STATUS.addEventListener("characteristicvaluechanged", onStatus);
   await gatt(() => chars.STATUS.startNotifications());
-  showStatus(await readJson(chars.STATUS));
-  await loadConfig();
+  // Possibly another radio, or the same one restarted.
+  queueRev = undefined;
+  for (const l of Object.values(lists)) l.clear();
+  const status = await readJson(chars.STATUS);
+  lastResult = status.result;
+  showStatus(status);
+  await loadConfig(true);
   setConnected(true);
-  log("Connesso", "ok");
+  log("Connected", "ok");
+  if (chars.TRACKS && lists[currentTab].stale) lists[currentTab].reload();
 }
 
 // ---- Updates sent by the phone: the radio needs no network.
@@ -255,26 +632,45 @@ const newer = (a, b) => {
 // Format: crates/update/src/lib.rs. The radio checks the signature.
 function parseUpdate(buffer) {
   const data = new Uint8Array(buffer), view = new DataView(buffer);
-  if (data.length < 76 || dec.decode(data.subarray(0, 8)) !== "MPRADIO1") throw new Error("Non è un file di aggiornamento di mpradio");
+  if (data.length < 76 || dec.decode(data.subarray(0, 8)) !== "MPRADIO1") throw new Error("Not an mpradio update file");
   const { version } = JSON.parse(dec.decode(data.subarray(76, 76 + view.getUint32(72, true))));
   const id = [...data.subarray(8, 24)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return { data, version, id };
 }
 
-// The service worker keeps a copy: fetched once online, it can be sent later
-// with no network at all.
+// The phone looks for updates, the radio may well have no network. The service
+// worker keeps a copy: fetched once online, it can be sent later offline.
+let fetched = 0, fetchResult = "";
 async function fetchUpdate() {
+  fetched = Date.now();
   try {
     const r = await fetch("update/mpradio-update.mpu", { cache: "no-cache" });
-    if (r.ok) { phoneUpdate = parseUpdate(await r.arrayBuffer()); showPhoneUpdate(); }
-  } catch { /* offline, or nothing published yet */ }
+    if (r.ok) phoneUpdate = parseUpdate(await r.arrayBuffer());
+    fetchResult = r.ok ? (navigator.onLine ? "ok" : "offline") : "none";
+  } catch { fetchResult = "offline"; }
+  showUpdate({ version: radio.version, update: radio.update });
 }
 
+const updateFor = () => {
+  if (!phoneUpdate || !radio.version || !newer(phoneUpdate.version, radio.version)) return null;
+  return phoneUpdate;
+};
+
+function updateNote() {
+  const u = updateFor();
+  if (u) return `${u.version} is available`;
+  if (fetchResult === "offline") return "The phone is offline: connect it to the Internet to check for updates";
+  return fetchResult ? "Up to date" : "";
+}
+
+let bannerText = ""; // how the last update went, until dismissed
 function showPhoneUpdate() {
-  const useful = phoneUpdate && radio.version && newer(phoneUpdate.version, radio.version);
-  $("#phone-send").hidden = !useful || !!sending;
-  if (useful) $("#phone-send").textContent = `Invia la ${phoneUpdate.version}`;
-  $("#phone-pick").hidden = !!sending;
+  const u = !sending && chars.UPDATE && updateFor();
+  for (const b of document.querySelectorAll(".update-now")) b.hidden = !u;
+  if (!sending) $("#phone-info").textContent = bannerText || (u ? `mpradio ${u.version} is available` : "");
+  $("#banner").hidden = !sending && !bannerText && !u;
+  $("#banner-close").hidden = !!sending || !bannerText;
+  $("#phone-pick").disabled = !!sending;
   $("#phone-stop").hidden = $("#phone-progress").hidden = !sending;
 }
 
@@ -294,7 +690,7 @@ async function uploadRest({ data, id }, job, progress) {
   if (state.error) throw Object.assign(new Error(state.error), { final: true });
   let have = state.have, size = 0, stuck = 0;
   while (have < data.length) {
-    if (job.stop) throw Object.assign(new Error("Invio interrotto"), { final: true });
+    if (job.stop) throw Object.assign(new Error("Stopped"), { final: true });
     // First a single piece, to see how much of it gets through (the MTU).
     const burst = size ? 24 : 1;
     let at = have;
@@ -306,10 +702,10 @@ async function uploadRest({ data, id }, job, progress) {
     state = await uploadState();
     // The last pieces may still be on their way to the program.
     if (size && state.have < at) { await sleep(100); state = await uploadState(); }
-    if (state.error || state.id !== id) throw Object.assign(new Error(state.error || "Un altro telefono sta inviando un aggiornamento"), { final: true });
+    if (state.error || state.id !== id) throw Object.assign(new Error(state.error || "Another phone is sending an update"), { final: true });
     if (!size) size = state.have - have;
     stuck = state.have > have ? 0 : stuck + 1;
-    if (stuck > 5) throw new Error("La radio non riceve");
+    if (stuck > 5) throw new Error("The radio is not receiving");
     have = state.have;
     progress(have);
   }
@@ -317,9 +713,12 @@ async function uploadRest({ data, id }, job, progress) {
 
 async function sendUpdate(update) {
   const { data, version } = update;
-  if (radio.version && !newer(version, radio.version)) { log(`La radio ha già la ${radio.version}, il file è la ${version}`, "err"); return; }
-  if (!confirm(`Inviare la ${version} alla radio? Ci vuole qualche minuto: tieni il telefono vicino e questa pagina aperta.`)) return;
+  if (radio.version && !newer(version, radio.version)) { log(`The radio already has ${radio.version}, the file is ${version}`, "err"); return; }
+  if (!confirm(`Update the radio to ${version}? It takes a few minutes: keep the phone near and this page open.`)) return;
+  $("#settings").close();
+  scrollTo(0, 0);
   const job = sending = { stop: false };
+  bannerText = "";
   const wake = await navigator.wakeLock?.request("screen").catch(() => null);
   const t0 = Date.now();
   let first = null, sent = 0;
@@ -328,8 +727,8 @@ async function sendUpdate(update) {
     sent = have;
     $("#phone-progress").value = have / data.length;
     const rate = (have - first) / (Date.now() - t0) || 0; // bytes per ms
-    const left = rate ? ` · ancora ${Math.ceil((data.length - have) / rate / 1000)} s` : "";
-    $("#phone-info").textContent = `Invio la ${version}: ${Math.floor(100 * have / data.length)}%${left}`;
+    const left = rate ? ` · ${Math.ceil((data.length - have) / rate / 1000)} s left` : "";
+    $("#phone-info").textContent = `Sending ${version}: ${Math.floor(100 * have / data.length)}%${left}`;
   };
   showPhoneUpdate();
   progress(0);
@@ -344,14 +743,14 @@ async function sendUpdate(update) {
       } catch (e) {
         if (sent > before) failures = 0;
         if (e.final || job.stop || ++failures > 5) throw e;
-        $("#phone-info").textContent = "Connessione persa, riprovo…";
+        $("#phone-info").textContent = "Connection lost, retrying…";
         await sleep(2000);
       }
     }
-    $("#phone-info").textContent = "Inviato: la radio controlla e installa…";
+    $("#phone-info").textContent = "Sent: the radio is checking and installing it…";
     await awaitRestart(version);
   } catch (e) {
-    $("#phone-info").textContent = errText(e) + (sent < data.length ? ". Reinviando si riprende da dove era rimasto." : "");
+    bannerText = errText(e) + (sent < data.length ? ". Trying again resumes from where it stopped." : "");
     log(errText(e), "err");
   } finally {
     sending = null;
@@ -365,28 +764,28 @@ async function sendUpdate(update) {
 async function awaitRestart(version) {
   const end = Date.now() + 120_000;
   if (device.gatt.connected) await readJson(chars.STATUS).then(showStatus).catch(() => {});
-  while (radio.state !== "restarting" && device.gatt.connected) {
-    if (radio.state === "error") throw new Error(`La radio ha rifiutato l'aggiornamento: ${radio.error}`);
-    if (Date.now() > end) throw new Error("Nessuna risposta dalla radio");
+  while (radio.update?.state !== "restarting" && device.gatt.connected) {
+    if (radio.update?.state === "error") throw new Error(`The radio refused the update: ${radio.update.error}`);
+    if (Date.now() > end) throw new Error("No answer from the radio");
     await sleep(300);
   }
-  $("#phone-info").textContent = "La radio si riavvia…";
+  $("#phone-info").textContent = "The radio is restarting…";
   await sleep(6000);
   while (Date.now() < end) {
     try {
       if (device.gatt.connected) device.gatt.disconnect();
       await sleep(1000);
       await attach();
-      if (radio.version === version) { $("#phone-info").textContent = `La radio ora ha la ${version}`; return; }
+      if (radio.version === version) { bannerText = `The radio now has ${version}`; return; }
     } catch { /* not back yet */ }
     await sleep(3000);
   }
-  throw new Error(radio.version ? `La radio è ancora alla ${radio.version}` : "La radio non è tornata");
+  throw new Error(radio.version ? `The radio still has ${radio.version}` : "The radio did not come back");
 }
 
 async function save() {
   const changed = [...fields()].filter((el) => readField(el) !== loaded[el.dataset.key]);
-  if (!changed.length) { log("Nessuna modifica"); return; }
+  if (!changed.length) { log("Nothing changed"); return; }
   busy = true;
   try {
     // One short write per setting: fits any MTU.
@@ -396,7 +795,7 @@ async function save() {
     // The radio explains what went wrong in the status ("error: ...").
   } finally {
     busy = false;
-    await loadConfig().catch(() => {});
+    await loadConfig(true).catch(() => {});
   }
 }
 
@@ -407,10 +806,36 @@ async function command(cmd) {
 
 $("#connect").onclick = () => device?.gatt.connected ? device.gatt.disconnect() : connect();
 $("#save").onclick = save;
-$("#reset").onclick = () => confirm("Tornare alle impostazioni del file sulla chiavetta?") && command("reset");
+$("#reset").onclick = () => {
+  if (!confirm("Go back to the settings in the USB stick's file?")) return;
+  for (const el of fields()) loaded[el.dataset.key] = readField(el); // drop pending edits
+  command("reset");
+};
+$("#menu").onclick = () => {
+  $("#settings").showModal();
+  if (device?.gatt.connected) loadConfig().catch((e) => log(errText(e), "err"));
+};
+$("#settings-close").onclick = () => $("#settings").close();
+for (const d of document.querySelectorAll("dialog")) d.onclick = (e) => {
+  const r = d.getBoundingClientRect(); // a tap on the backdrop closes it
+  if (e.target === d && (e.clientX > r.right || e.clientX < r.left || e.clientY < r.top)) d.close();
+};
+for (const b of document.querySelectorAll("[data-show]")) b.onclick = () => show(b.dataset.show);
+let searchTimer;
+$("#q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { scrollTo(0, 0); lists.search.clear(); lists.search.reload(); }, 300); };
+$("#shuffle").onclick = () => act({ op: "shuffle" }, "Queue shuffled");
+$("#list-new").onclick = newList;
+$("#list-back").onclick = () => show("lists");
+$("#list-play").onclick = () => act({ op: "listplay", name: openedList }, `Playing ${openedList}`);
+$("#list-queue").onclick = () => act({ op: "listqueue", name: openedList }, "Playlist added to the queue");
+$("#list-delete").onclick = async () => {
+  if (!confirm(`Delete the playlist "${openedList}"?`)) return;
+  if (await act({ op: "listdelete", name: openedList }, "Playlist deleted")) { lists.lists.stale = true; show("lists"); }
+};
 for (const b of document.querySelectorAll("[data-cmd]")) b.onclick = () => command(b.dataset.cmd);
-$("#update-install").onclick = () => confirm("Installare l'aggiornamento? La radio si interrompe per qualche secondo.") && command("update");
-$("#phone-send").onclick = () => sendUpdate(phoneUpdate);
+for (const b of document.querySelectorAll(".update-now")) b.onclick = () => sendUpdate(phoneUpdate);
+$("#update-check").onclick = async () => { $("#update").textContent = "Checking…"; await fetchUpdate(); };
+$("#banner-close").onclick = () => { bannerText = ""; showPhoneUpdate(); };
 $("#phone-stop").onclick = () => { if (sending) sending.stop = true; };
 $("#phone-pick").onclick = () => $("#phone-file").click();
 $("#phone-file").onchange = async (e) => {
