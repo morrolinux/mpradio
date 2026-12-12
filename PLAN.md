@@ -261,3 +261,15 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - 2026-12-12 — **Primo OTA reale** (2.1.0 → 2.2.0, telefono → Pi 1 via BLE): riuscito. L'app però restava ferma su
   "restarting": `gatt.connect()` può non concludersi mai → timeout su ogni operazione GATT e connessione.
   Da capire: perché la connessione cade più volte durante l'invio.
+- 2026-12-12 — **Titoli via Bluetooth.** Sul Pi 1 col Pixel 8 nessun titolo: BlueZ non creava il `MediaPlayer1`.
+  Un telefono accoppiato dall'app si accoppia via LE, e BlueZ non ne legge mai i record SDP (né lo fa a richiesta:
+  la connessione LE segna già i servizi come risolti); senza il record AVRCP, niente player. Ora li legge mpradio
+  (`bt/sdp.rs`), li scrive nella cache di BlueZ e riconnette solo AVRCP: verificato sul Pi 1. Inoltre: il titolo
+  veniva azzerato dalla disconnessione di *qualsiasi* dispositivo (anche il link LE dell'app), e ora viene anche
+  riletto ogni 3 s. App: la ricerca è un pulsante (lente, in basso a sinistra) che apre un campo sopra la coda, non più una scheda.
+  Pausa (app, pulsante, `ctl`): mentre suona il telefono va al telefono, poi riparte la chiavetta (voluto: in auto si
+  ascolta la chiavetta e il telefono interviene solo per gli avvisi del navigatore). Provata con test automatici; la 2.2.1 è installata sul Pi 1 (via ssh) e confermata funzionante dall'utente.
+  L'app si ricollega da sola se perde la radio, e all'apertura se il browser ha `getDevices()` (in Chrome può essere
+  dietro un flag): provato solo in Chromium con una radio simulata.
+  Trovati e non corretti (stanno nell'immagine): `S02mpradio stop` non ferma un mpradio installato via OTA (il
+  processo si chiama `current`); `bluetoothd` è crollato una volta alla chiusura di mpradio e nessuno lo riavvia.

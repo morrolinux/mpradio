@@ -15,6 +15,8 @@ use crate::audio::TrackInfo;
 
 const BLUEZ: &str = "org.bluez";
 const A2DP_SINK_UUID: &str = "0000110b-0000-1000-8000-00805f9b34fb";
+/// The phone's side of AVRCP: the player being controlled.
+const AVRCP_TARGET_UUID: &str = "0000110c-0000-1000-8000-00805f9b34fb";
 const SBC_CODEC: u8 = 0x00;
 
 /// SBC capabilities we accept: every rate, channel mode, block length,
@@ -92,6 +94,34 @@ pub fn player_command(conn: &Connection, player: &str, method: &str) -> Result<(
     Ok(())
 }
 
+fn get_prop(conn: &Connection, path: &str, iface: &str, name: &str) -> Option<OwnedValue> {
+    let reply =
+        conn.call_method(Some(BLUEZ), path, Some("org.freedesktop.DBus.Properties"), "Get", &(iface, name)).ok()?;
+    reply.body().deserialize().ok()
+}
+
+/// Bluetooth address of an adapter or a device.
+pub fn address(conn: &Connection, path: &str, iface: &str) -> Option<String> {
+    get_prop(conn, path, iface, "Address").and_then(|v| String::try_from(v).ok())
+}
+
+/// `ConnectProfile` or `DisconnectProfile` for AVRCP only.
+pub fn avrcp(conn: &Connection, device: &str, method: &str) -> Result<()> {
+    conn.call_method(Some(BLUEZ), device, Some("org.bluez.Device1"), method, &(AVRCP_TARGET_UUID,))?;
+    Ok(())
+}
+
+/// The player the device is using now (phones have one per app).
+pub fn active_player(conn: &Connection, device: &str) -> Option<String> {
+    let path = get_prop(conn, device, "org.bluez.MediaControl1", "Player")?;
+    OwnedObjectPath::try_from(path).ok().map(|p| p.to_string())
+}
+
+/// What `player` is playing; `None` when BlueZ does not know (yet).
+pub fn track(conn: &Connection, player: &str) -> Option<TrackInfo> {
+    get_prop(conn, player, "org.bluez.MediaPlayer1", "Track").map(|v| parse_track(&v))
+}
+
 pub fn trust(conn: &Connection, device: &OwnedObjectPath) -> Result<()> {
     set_prop(conn, device.as_str(), "org.bluez.Device1", "Trusted", true.into())
 }
@@ -100,10 +130,17 @@ pub fn trust(conn: &Connection, device: &OwnedObjectPath) -> Result<()> {
 pub fn parse_track(v: &OwnedValue) -> TrackInfo {
     let mut info = TrackInfo::default();
     let Ok(dict) = HashMap::<String, OwnedValue>::try_from(v.clone()) else { return info };
-    let s = |k: &str| dict.get(k).and_then(|v| String::try_from(v.clone()).ok()).filter(|s| !s.is_empty());
+    let s = |k: &str| {
+        let text = dict.get(k).and_then(|v| String::try_from(v.clone()).ok())?;
+        // Android says "Not Provided" when no app is playing.
+        (!text.trim().is_empty() && text != "Not Provided").then_some(text)
+    };
     info.title = s("Title");
     info.artist = s("Artist");
     info.album = s("Album");
+    if info == TrackInfo::default() {
+        return info; // a duration alone says nothing
+    }
     info.genre = s("Genre");
     info.duration_secs = dict.get("Duration").and_then(|v| u32::try_from(v).ok()).map(|ms| ms as f64 / 1000.0);
     info
@@ -253,6 +290,27 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn track_value(fields: &[(&str, Value<'_>)]) -> OwnedValue {
+        let dict: HashMap<String, Value<'_>> =
+            fields.iter().map(|(k, v)| (k.to_string(), v.try_clone().unwrap())).collect();
+        OwnedValue::try_from(Value::from(dict)).unwrap()
+    }
+
+    #[test]
+    fn parses_track() {
+        let t = parse_track(&track_value(&[
+            ("Title", "Halo".into()),
+            ("Artist", "Beyonce".into()),
+            ("Album", "".into()),
+            ("Duration", 261_000u32.into()),
+        ]));
+        assert_eq!((t.title.as_deref(), t.artist.as_deref(), t.album), (Some("Halo"), Some("Beyonce"), None));
+        assert_eq!(t.duration_secs, Some(261.0));
+        // Android with no app playing.
+        let t = parse_track(&track_value(&[("Title", "Not Provided".into()), ("Duration", 0u32.into())]));
+        assert_eq!(t, TrackInfo::default());
+    }
 
     #[test]
     fn selects_high_quality_sbc() {

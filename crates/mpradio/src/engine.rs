@@ -55,6 +55,8 @@ pub enum Event {
 pub enum BtControl {
     Next,
     Previous,
+    Play,
+    Pause,
 }
 
 pub struct BtLink {
@@ -217,6 +219,18 @@ impl Engine {
         self.publish();
     }
 
+    fn control_phone(&self, control: BtControl) {
+        if let Some(bt) = &self.bt {
+            let _ = bt.control.send(control);
+        }
+    }
+
+    /// The phone's track, or the station name until it tells.
+    fn set_bt_rds(&mut self) {
+        let info = self.bt_info.clone();
+        self.set_rds((info != TrackInfo::default()).then_some(&info));
+    }
+
     /// Metadata of what the current source is playing.
     fn current_info(&self) -> Option<TrackInfo> {
         match self.source {
@@ -235,7 +249,9 @@ impl Engine {
             Source::Bluetooth => "bluetooth",
         };
         let info = self.current_info().unwrap_or_default();
-        crate::status::publish(&h, &self.cfg, source, self.paused, &info, &self.queue);
+        // `paused` is about the stick: the phone, if it is the source, is playing.
+        let paused = self.paused && self.source != Source::Bluetooth;
+        crate::status::publish(&h, &self.cfg, source, paused, &info, &self.queue);
     }
 
     /// Rebuild the published queue if the playlist changed.
@@ -381,16 +397,17 @@ impl Engine {
                 }
                 self.bt_info = info;
                 if self.source == Source::Bluetooth {
-                    let info = self.bt_info.clone();
-                    self.set_rds(Some(&info));
+                    self.set_bt_rds();
                 }
             }
             Event::Command(cmd) => match cmd {
-                Command::Next | Command::Previous if self.source == Source::Bluetooth => {
-                    if let Some(bt) = &self.bt {
-                        let _ =
-                            bt.control.send(if cmd == Command::Next { BtControl::Next } else { BtControl::Previous });
-                    }
+                // While the phone plays, the commands are for it. Once it is
+                // paused the stick goes on, and they are for the stick.
+                Command::Next if self.source == Source::Bluetooth => self.control_phone(BtControl::Next),
+                Command::Previous if self.source == Source::Bluetooth => self.control_phone(BtControl::Previous),
+                Command::Resume if self.source == Source::Bluetooth => self.control_phone(BtControl::Play),
+                Command::Pause | Command::TogglePause if self.source == Source::Bluetooth => {
+                    self.control_phone(BtControl::Pause)
                 }
                 Command::Next => self.next_track(),
                 Command::Previous => self.previous_track(),
@@ -505,7 +522,7 @@ impl Engine {
         if restart_tx && let Err(e) = self.out.reconfigure(&self.cfg) {
             log::error!("transmitter reconfiguration: {e}");
         }
-        let info = self.current_info();
+        let info = self.current_info().filter(|i| *i != TrackInfo::default());
         self.set_rds(info.as_ref());
     }
 
@@ -516,10 +533,7 @@ impl Engine {
         log::info!("source: {:?} -> {:?}", self.source, src);
         self.source = src;
         match src {
-            Source::Bluetooth => {
-                let info = self.bt_info.clone();
-                self.set_rds((info != TrackInfo::default()).then_some(&info));
-            }
+            Source::Bluetooth => self.set_bt_rds(),
             Source::Storage => {
                 let info = self.track.as_ref().map(|t| t.decoder.info().clone());
                 self.set_rds(info.as_ref());
@@ -651,5 +665,62 @@ impl Engine {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    struct NoOutput;
+
+    impl Output for NoOutput {
+        fn write(&mut self, _: &[i16]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn set_ps(&mut self, _: &str) {}
+        fn set_rt(&mut self, _: &str) {}
+    }
+
+    fn engine() -> (Engine, Receiver<BtControl>) {
+        let (control, sent) = channel();
+        let opts = Options {
+            data_dir: std::env::temp_dir().join(format!("mpradio-engine-{}", std::process::id())),
+            play_once: true,
+            initial_event: None,
+            reload: Box::new(|_| Config::default()),
+            status: None,
+            updater: None,
+        };
+        let bt = BtLink { ring: Arc::new(BtRing::default()), control };
+        let storage = Storage::fixed(std::env::temp_dir());
+        (Engine::new(Config::default(), Box::new(NoOutput), channel().1, storage, Some(bt), opts), sent)
+    }
+
+    #[test]
+    fn pause_goes_to_the_phone_while_it_plays() {
+        let (mut e, sent) = engine();
+        let toggle = || Event::Command(Command::TogglePause);
+        e.switch_source(Source::Bluetooth);
+        e.handle(toggle());
+        assert_eq!(sent.try_recv(), Ok(BtControl::Pause));
+        assert!(!e.paused, "the stick goes on when the phone stops");
+        e.switch_source(Source::Storage);
+        e.handle(toggle());
+        assert!(e.paused && sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn pause_without_a_phone_is_the_sticks() {
+        let (mut e, sent) = engine();
+        e.switch_source(Source::Storage);
+        e.handle(Event::Command(Command::TogglePause));
+        assert!(e.paused);
+        assert!(sent.try_recv().is_err());
+        // A phone that comes and goes (say, a navigation prompt) does not undo it.
+        e.switch_source(Source::Bluetooth);
+        e.switch_source(Source::Idle);
+        assert!(e.paused);
     }
 }
