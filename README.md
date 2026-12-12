@@ -4,10 +4,12 @@ Morrolinux's pirate radio: turns a Raspberry Pi (the original **Pi 1** included)
 FM stereo + RDS transmitter. It plays music from a USB stick, or acts as a **Bluetooth
 speaker** for your phone, and broadcasts it on FM.
 
-> **Rewrite in progress** (branch `rust-rewrite`): a single Rust binary on a minimal,
-> read-only Buildroot Linux. See [PLAN.md](PLAN.md) for status, decisions and roadmap.
-> The previous C++/Python implementations are in [`legacy/`](legacy) and
-> [mpradio-py](https://github.com/morrolinux/mpradio-py).
+> **mpradio is back, rewritten in Rust.** One static binary on a minimal, read-only Buildroot
+> Linux: music in ~5 s from power-on on a Pi 1, native Bluetooth A2DP, safe to unplug, and a
+> phone remote over Bluetooth LE with no app to install. See [PLAN.md](PLAN.md) for status,
+> decisions and roadmap.
+> The old C++ version is in the [`legacy`](https://github.com/morrolinux/mpradio/tree/legacy)
+> branch; [mpradio-py](https://github.com/morrolinux/mpradio-py) is deprecated in favour of this.
 
 ## Features
 
