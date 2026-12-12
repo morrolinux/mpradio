@@ -59,12 +59,17 @@
   .item .sub { font-size: 13px; color: var(--muted); }
   .grip { touch-action: none; cursor: grab; color: var(--muted); padding: 12px 10px 12px 4px; user-select: none; }
   .more { padding: 16px; text-align: center; color: var(--muted); font-size: 14px; }
-  .search { width: 100%; padding: 12px; margin-bottom: 8px; }
+  .search { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; padding: 8px 0; background: var(--bg); }
+  .search input { flex: 1; min-width: 0; padding: 12px; border: 2px solid var(--accent); outline: 0; }
+  .search input::-webkit-search-cancel-button { display: none; } /* ours also goes back to the queue */
+  #tabs.searching { min-height: 100dvh; } /* few results: do not let the page jump */
   nav {
     position: fixed; inset: auto 0 0; display: flex; justify-content: center; background: var(--card);
     border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
   }
   nav button { flex: 1; max-width: 160px; background: none; border-radius: 0; padding: 16px 8px; color: var(--muted); }
+  nav #search-open { flex: 0 0 72px; color: var(--accent); }
+  nav svg { display: block; margin: auto; }
   nav button[aria-selected=true] { color: var(--accent); box-shadow: inset 0 2px var(--accent); }
   dialog { border: 0; padding: 16px; color: var(--text); background: var(--bg); max-width: none; max-height: none; }
   dialog::backdrop { background: #000a; }
@@ -114,12 +119,19 @@
     </div>
 
     <main id="tabs">
+      <!-- The search replaces the queue with its results until it is cleared. -->
+      <div class="bar" id="queue-bar">
+        <h2 id="queue-title">Up next</h2>
+        <button class="small" id="shuffle">Shuffle</button>
+      </div>
+      <div class="search" id="search-bar" hidden>
+        <input id="q" type="search" enterkeyhint="search" placeholder="Title, artist, folder…" aria-label="Search tracks" autocomplete="off">
+        <button class="small" id="search-close" aria-label="Clear the search">✕</button>
+      </div>
       <div data-tab="queue">
-        <div class="bar"><h2 id="queue-title">Up next</h2><button class="small" id="shuffle">Shuffle</button></div>
         <ul class="list"></ul><div class="more"></div>
       </div>
       <div data-tab="search" hidden>
-        <input class="search" id="q" type="search" placeholder="Title, artist, folder…" aria-label="Search tracks" autocomplete="off">
         <ul class="list"></ul><div class="more"></div>
       </div>
       <div data-tab="lists" hidden>
@@ -139,8 +151,10 @@
   </fieldset>
 
   <nav role="tablist">
+    <button id="search-open" aria-label="Search" disabled>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+    </button>
     <button role="tab" data-show="queue" aria-selected="true">Queue</button>
-    <button role="tab" data-show="search" aria-selected="false">Search</button>
     <button role="tab" data-show="lists" aria-selected="false">Playlists</button>
   </nav>
 
@@ -238,6 +252,7 @@ function gatt(op) {
 function setConnected(on) {
   $("#dot").classList.toggle("on", on);
   $("#ui").disabled = $("#form").disabled = !on;
+  $("#search-open").disabled = !on || !chars.TRACKS;
   $("#connect").textContent = on ? "Disconnect" : "Connect";
 }
 
@@ -475,13 +490,43 @@ function openList(name) {
   show("list");
 }
 
-function show(tab) {
+let searchOpen = false;
+// What the Queue tab shows: the results, as long as something is searched.
+const queueTab = () => searchOpen && $("#q").value.trim() ? "search" : "queue";
+
+function show(tab, scroll = true) {
   currentTab = tab;
+  const inQueue = tab === "queue" || tab === "search";
+  $("#queue-bar").hidden = !inQueue || searchOpen;
+  $("#search-bar").hidden = !inQueue || !searchOpen;
+  $("#tabs").classList.toggle("searching", inQueue && searchOpen);
   for (const el of document.querySelectorAll("[data-tab]")) el.hidden = el.dataset.tab !== tab;
   for (const b of document.querySelectorAll("[data-show]"))
-    b.setAttribute("aria-selected", b.dataset.show === (tab === "list" ? "lists" : tab));
-  scrollTo(0, 0);
+    b.setAttribute("aria-selected", b.dataset.show === ({ list: "lists", search: "queue" }[tab] || tab));
+  if (scroll) scrollTo(0, 0);
   if (lists[tab].stale) lists[tab].reload();
+}
+
+function openSearch() {
+  searchOpen = true;
+  show(queueTab(), false);
+  $("#q").focus({ preventScroll: true }); // within the tap, or the phone does not open the keyboard
+  $("#tabs").scrollIntoView();
+}
+
+function closeSearch() {
+  clearTimeout(searchTimer);
+  $("#q").value = "";
+  searchOpen = false;
+  lists.search.clear();
+  show("queue");
+}
+
+function search() {
+  lists.search.clear();
+  if (currentTab !== "queue" && currentTab !== "search") return; // read when shown again
+  show(queueTab(), false);
+  $("#tabs").scrollIntoView();
 }
 
 function sheet(title, actions) {
@@ -585,16 +630,71 @@ async function connect() {
     return;
   }
   try {
-    manual = true;
-    device = await navigator.bluetooth.requestDevice({
+    manual = choosing = true;
+    const chosen = await navigator.bluetooth.requestDevice({
       filters: [{ services: [SERVICE] }, { namePrefix: "MPRadio" }],
       optionalServices: [SERVICE],
     });
-    device.addEventListener("gattserverdisconnected", () => { setConnected(false); log("Disconnected"); });
+    choosing = false;
+    use(chosen);
     await attach();
   } catch (e) {
+    choosing = false;
     log(errText(e), "err");
+    reconnect();
   }
+}
+
+// ---- Connecting without asking: again after losing the radio, and when the
+// page opens if the browser remembers which one was chosen (getDevices; some
+// versions of Chrome only have it behind a flag).
+
+let choosing = false; // the browser's list of devices is open
+let wanted = false; // connected, or should be: not after a tap on Disconnect
+let reconnecting = false;
+
+function use(chosen) {
+  device = chosen;
+  wanted = true;
+  device.addEventListener("gattserverdisconnected", onDisconnected); // once, however often it is added
+  try { localStorage.setItem("radio", device.id); } catch { /* private browsing */ }
+}
+
+function onDisconnected(e) {
+  if (e.target !== device) return;
+  setConnected(false);
+  log("Disconnected");
+  reconnect();
+}
+
+async function reconnect() {
+  // An update being sent has its own way to connect again.
+  const needed = () => device && wanted && !choosing && !sending && !document.hidden && !device.gatt.connected;
+  if (reconnecting || !needed()) return;
+  reconnecting = true;
+  try {
+    for (let wait = 1000; needed(); wait = Math.min(wait * 2, 15_000)) {
+      const mine = attempt + 1, target = device;
+      try {
+        await attach();
+        return;
+      } catch {
+        if (mine !== attempt) continue; // the user is connecting
+        target.gatt.disconnect(); // it may be connected halfway
+        if (needed()) log("Looking for the radio…");
+      }
+      await sleep(wait);
+    }
+  } finally { reconnecting = false; }
+}
+
+async function connectKnown() {
+  const known = await navigator.bluetooth?.getDevices?.().catch(() => []) || [];
+  if (!known.length || device || choosing) return;
+  let last;
+  try { last = localStorage.getItem("radio"); } catch { /* private browsing */ }
+  use(known.find((d) => d.id === last) || known[0]);
+  reconnect();
 }
 
 let attempt = 0;
@@ -771,6 +871,7 @@ async function sendUpdate(update) {
     sending = null;
     wake?.release();
     showPhoneUpdate();
+    reconnect();
   }
 }
 
@@ -827,7 +928,12 @@ async function command(cmd) {
   catch (e) { log(errText(e), "err"); }
 }
 
-$("#connect").onclick = () => device?.gatt.connected ? device.gatt.disconnect() : connect();
+$("#connect").onclick = () => {
+  if (!device?.gatt.connected) return connect();
+  wanted = false;
+  device.gatt.disconnect();
+};
+document.addEventListener("visibilitychange", reconnect);
 $("#save").onclick = save;
 $("#reset").onclick = () => {
   if (!confirm("Go back to the settings in the USB stick's file?")) return;
@@ -843,9 +949,12 @@ for (const d of document.querySelectorAll("dialog")) d.onclick = (e) => {
   const r = d.getBoundingClientRect(); // a tap on the backdrop closes it
   if (e.target === d && (e.clientX > r.right || e.clientX < r.left || e.clientY < r.top)) d.close();
 };
-for (const b of document.querySelectorAll("[data-show]")) b.onclick = () => show(b.dataset.show);
+for (const b of document.querySelectorAll("[data-show]")) b.onclick = () => show(b.dataset.show === "queue" ? queueTab() : b.dataset.show);
 let searchTimer;
-$("#q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { scrollTo(0, 0); lists.search.clear(); lists.search.reload(); }, 300); };
+$("#q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, $("#q").value.trim() ? 300 : 0); };
+$("#q").onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); }; // hides the keyboard
+$("#search-open").onclick = openSearch;
+$("#search-close").onclick = closeSearch;
 $("#shuffle").onclick = () => act({ op: "shuffle" }, "Queue shuffled");
 $("#list-new").onclick = newList;
 $("#list-back").onclick = () => show("lists");
@@ -868,6 +977,7 @@ $("#phone-file").onchange = async (e) => {
   try { await sendUpdate(parseUpdate(await file.arrayBuffer())); } catch (err) { log(errText(err), "err"); }
 };
 fetchUpdate();
+connectKnown();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
