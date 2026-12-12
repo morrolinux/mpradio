@@ -1,0 +1,3 @@
+# HTTPS in wget, for updates. It does not check certificates: updates are signed.
+CONFIG_TLS=y
+CONFIG_FEATURE_WGET_HTTPS=y

@@ -14,6 +14,8 @@ pub struct Snapshot {
     pub source: &'static str,
     pub paused: bool,
     pub track: TrackInfo,
+    /// Written by the updater, not by the engine.
+    pub update: crate::updater::Status,
     /// Bumped on every change, so readers can tell when to notify.
     pub serial: u64,
 }

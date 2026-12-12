@@ -1,6 +1,6 @@
 // Offline cache: once installed, the remote opens with no network at all
 // (it only needs Bluetooth to talk to the radio). Bump VERSION on every change.
-const VERSION = "mpradio-remote-2";
+const VERSION = "mpradio-remote-3";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {

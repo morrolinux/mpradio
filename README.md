@@ -27,6 +27,8 @@ speaker** for your phone, and broadcasts it on FM.
   change frequency, gains, playlist and RDS settings, skip and pause, see what is on air.
   Settings are saved to `/data/mpradio/mpradio.conf` (overrides the stick) and applied at once;
   protocol in `crates/mpradio/src/ble.rs`, page in `remote/`
+- Updates of mpradio without reflashing the SD card, from the USB stick or the network,
+  with automatic rollback (see [Updating](#updating))
 - Log: `tail -f /run/mpradio/mpradio.log` (ssh); every 30 s a CPU load line
 
 FM transmission uses [PiFmAdv](https://github.com/miegl/PiFmAdv) on GPIO 4.
@@ -42,6 +44,22 @@ the Zero and Zero W share the same image but have not been tested.
 > SSH is enabled on the Ethernet port with a public password (`root` / `mpradio`):
 > do not connect the Pi to a network you do not trust.
 
+## Updating
+
+From 2.1.0 on, `mpradio` itself updates without touching the SD card (the rest of the system,
+such as the kernel and BlueZ, still needs a new image). Playlist position and settings are kept.
+
+- **USB stick**: copy `mpradio-update.mpu` from the
+  [latest release](https://github.com/morrolinux/mpradio/releases/latest) to the root of the stick
+  and plug it in. It is installed if newer, then ignored: no need to delete it.
+- **Ethernet**: the radio looks for a new release once a day (`checkUpdates=false` in `[UPDATE]`
+  turns it off); install it from the phone remote, or with `mpradio ctl update`.
+- **ssh**: `mpradio update [--force] FILE.mpu` (`--force` accepts the same or an older version).
+
+Updates are signed: the radio refuses anything not signed with the project's key. A new version
+must play for a minute to be kept; if it has not after three starts, the radio goes back to the
+previous one by itself.
+
 ## Building
 
 Everything builds inside a container (podman):
@@ -49,6 +67,7 @@ Everything builds inside a container (podman):
 ```sh
 tools/dev.sh make test     # unit tests (SBC decoder checked against libsbc)
 tools/dev.sh make arm      # static ARMv6 binary: target/arm-unknown-linux-musleabihf/release/mpradio
+tools/dev.sh make update   # signed update file: .build/mpradio-update.mpu (needs the key, see below)
 tools/dev.sh make image    # SD card image: .build/output/images/sdcard.img (first build: ~1 h)
 ```
 
@@ -58,7 +77,12 @@ The static binary also runs on an existing Raspberry Pi OS install, for quick te
 
 To release a version: set it in `Cargo.toml`, commit, then push an annotated tag `vX.Y.Z` whose
 message is the release notes. [GitHub Actions](.github/workflows/release.yml) builds the image and
-publishes the release.
+publishes the release, with the signed update file.
+
+The signing key is in the `MPRADIO_SIGNING_KEY` Actions secret; its public half is
+`crates/update/src/release.pub`, built into every radio. In a fork, make your own with
+`cargo run -p mpradio-update -- keygen FILE`. If `mpradio` comes to need something new from the
+system, raise `MIN_IMAGE` in the `Makefile`, so that older images refuse the update.
 
 Try it on a PC without a Pi:
 
@@ -117,6 +141,9 @@ buttonGpio=3          ; BCM number. 3 = header pin 5 (default): it also powers
                       ; a halted Pi back on. Old mpradio wiring: 18 (pin 12).
                       ; Pi 1 model B rev 1: header pin 5 is GPIO 1. -1 = no button.
 buttonChip=/dev/gpiochip0
+
+[UPDATE]
+checkUpdates=true     ; look for new releases daily, when on a network
 ```
 
 Settings are merged in this order (later wins): built-in defaults, `pirateradio.config`

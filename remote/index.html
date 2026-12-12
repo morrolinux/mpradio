@@ -97,6 +97,17 @@
       <label>PTY <input type="number" data-key="pty" min="0" max="31" step="1"></label>
     </section>
 
+    <section>
+      <h2>Aggiornamenti</h2>
+      <div id="version">–</div>
+      <div class="meta" id="update"></div>
+      <label>Controlla ogni giorno <input type="checkbox" data-key="checkUpdates"></label>
+      <div class="row">
+        <button data-cmd="check-update">Controlla ora</button>
+        <button id="update-install" hidden>Installa</button>
+      </div>
+    </section>
+
     <button class="primary" id="save">Applica</button>
     <button class="link" id="reset">Ripristina le impostazioni della chiavetta</button>
   </fieldset>
@@ -146,7 +157,23 @@ function showStatus(s) {
   $("#title").textContent = s.title || (s.source === "idle" ? "In attesa di una sorgente" : "–");
   const src = { storage: "Chiavetta", bluetooth: "Bluetooth", idle: "Nessuna sorgente" }[s.source] || s.source;
   $("#meta").textContent = [s.artist, `${src} · ${s.frequency} MHz`, s.paused ? "in pausa" : ""].filter(Boolean).join(" — ");
+  showUpdate(s);
   if (s.result) log(s.result, s.result.startsWith("error") ? "err" : "ok");
+}
+
+function showUpdate(s) {
+  const u = s.update || {};
+  $("#version").textContent = s.version ? `mpradio ${s.version}` : "Versione senza aggiornamenti automatici";
+  $("#update").textContent = {
+    latest: "È la versione più recente",
+    available: `Disponibile la ${u.version}`,
+    downloading: "Scarico l'aggiornamento…",
+    installing: "Installo l'aggiornamento…",
+    restarting: `Riavvio con la ${u.version}: riconnettiti tra qualche secondo`,
+    failed: `La ${u.version} non funzionava: ripristinata la versione precedente`,
+    error: `Errore: ${u.error}`,
+  }[u.state] || "";
+  $("#update-install").hidden = u.state !== "available";
 }
 
 const readJson = (ch) => gatt(() => ch.readValue()).then((v) => JSON.parse(dec.decode(v)));
@@ -215,6 +242,7 @@ $("#connect").onclick = () => device?.gatt.connected ? device.gatt.disconnect() 
 $("#save").onclick = save;
 $("#reset").onclick = () => confirm("Tornare alle impostazioni del file sulla chiavetta?") && command("reset");
 for (const b of document.querySelectorAll("[data-cmd]")) b.onclick = () => command(b.dataset.cmd);
+$("#update-install").onclick = () => confirm("Installare l'aggiornamento? La radio si interrompe per qualche secondo.") && command("update");
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>

@@ -152,6 +152,14 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [ ] (Opzionale) App Android nativa (Kotlin, BLE) se la PWA non basta — riferimento storico:
       github.com/morrolinux/mpradio-remote (RFCOMM)
 
+### M7 — Aggiornamenti OTA
+- [x] Livello 1: solo `mpradio`, in `/data/mpradio/bin` (`updater.rs`, `crates/update`, `mpradio-supervise`):
+      firma Ed25519, prova di un minuto, rollback automatico; da chiavetta, rete (GitHub Releases) e ssh
+- [ ] Prova sul Pi 1: flash della 2.1.0, poi 2.2.0 (coda/ricerca/playlist, branch `queue`) via OTA
+- [ ] Invio dall'app via BLE
+- [ ] Livello 2 (sistema intero, A/B): spazio già riservato (p2 da 64 MB, p4 vuota da 64 MB); da verificare
+      `tryboot` sul Pi 1; kernel doppio nella partizione di boot
+
 ### M6 — Motore FM nativo (opzionale, lungo termine)
 - [ ] Port in Rust del modulatore BCM2835 (DMA + PLLC/clock divider + MPX/RDS) ottimizzato per ARMv6,
       prendendo spunto da txengine (stessa licenza): elimina PiFmAdv e la pipe
@@ -236,3 +244,8 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   (3) in Web Bluetooth anche `readValue()` emette `characteristicvaluechanged`: rileggere dal gestore
   crea un loop che satura la coda GATT di Android → ogni operazione GATT passa da una coda. Debug utile
   sul Pi: `kill -USR2 $(pidof bluetoothd)` attiva/disattiva i log di debug in `/var/log/messages`.
+- 2026-12-12 — **OTA livello 1.** Lo script supervisore sta nella root in sola lettura, quindi deve funzionare
+  con ogni aggiornamento futuro: conta gli avvii prima di lanciare il nuovo binario e torna indietro dopo 3
+  senza conferma. Il `wget` di BusyBox non aveva HTTPS (ora sì, senza verifica dei certificati: basta la firma).
+  Provato in QEMU con l'immagine vera: aggiornamento rotto → rollback, aggiornamento buono → confermato, 4
+  stacchi di corrente durante installazione e prova, HTTPS verso GitHub col BusyBox ARM.

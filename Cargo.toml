@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/sbc", "crates/mpradio"]
-default-members = ["crates/mpradio", "crates/sbc"]
+members = ["crates/sbc", "crates/mpradio", "crates/update"]
+default-members = ["crates/mpradio", "crates/sbc", "crates/update"]
 
 [workspace.package]
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/morrolinux/mpradio"

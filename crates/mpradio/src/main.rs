@@ -15,6 +15,7 @@ mod state;
 mod stats;
 mod status;
 mod storage;
+mod updater;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -31,7 +32,9 @@ USAGE:
   mpradio bench FILE...          measure decoding speed (x real time)
   mpradio ctl COMMAND [ARG]      send a command to the running daemon:
                                  next previous pause resume toggle rescan
-                                 reload freq MHZ poweroff reboot
+                                 reload freq MHZ check-update update restart
+                                 poweroff reboot
+  mpradio update FILE.mpu        install an update file and restart the radio
   mpradio sbc-decode IN.sbc OUT.wav   decode a raw SBC stream (debugging)
 
 OPTIONS (run, play):
@@ -41,6 +44,7 @@ OPTIONS (run, play):
   --run-dir DIR      FIFOs (default /run/mpradio)
   --config FILE      extra configuration file (merged last)
   --no-bt            disable Bluetooth
+  --force            (update) accept the same or an older version
   --once             (run) stop after playing every track once
 
 ENVIRONMENT:
@@ -60,6 +64,7 @@ struct Args {
     config: Option<PathBuf>,
     bt: bool,
     once: bool,
+    force: bool,
     rest: Vec<String>,
 }
 
@@ -74,6 +79,7 @@ fn parse_args() -> Result<Args> {
         config: None,
         bt: true,
         once: false,
+        force: false,
         rest: Vec::new(),
     };
     let mut first = true;
@@ -91,6 +97,7 @@ fn parse_args() -> Result<Args> {
             "--config" => a.config = Some(val("--config")?.into()),
             "--no-bt" => a.bt = false,
             "--once" => a.once = true,
+            "--force" => a.force = true,
             s if s.starts_with("--") => bail!("unknown option {s}\n\n{USAGE}"),
             s if first => a.cmd = s.to_string(),
             s => a.rest.push(s.to_string()),
@@ -204,6 +211,7 @@ fn cmd_run(a: Args) -> Result<()> {
     if a.bt && cfg.bt_enabled {
         ble::start(&cfg.bt_name, tx.clone(), status.clone(), a.data_dir.clone());
     }
+    let updater = updater::start(&a.data_dir, status.clone());
     let mut eng = engine::Engine::new(
         cfg,
         out,
@@ -216,6 +224,7 @@ fn cmd_run(a: Args) -> Result<()> {
             initial_event: first_event,
             reload: Box::new(move |root: Option<&Path>| source.load(root)),
             status: Some(status),
+            updater,
         },
     );
     eng.run();
@@ -318,6 +327,13 @@ fn cpu_time() -> f64 {
     tv(ru.ru_utime) + tv(ru.ru_stime)
 }
 
+fn cmd_update(a: Args) -> Result<()> {
+    let [file] = a.rest.as_slice() else { bail!("usage: mpradio update [--force] FILE.mpu") };
+    let version = updater::install_file(&a.data_dir, Path::new(file), a.force)?;
+    println!("{version} installed");
+    control::send(&a.run_dir.join("ctl"), "restart").context("it will be used at the next start")
+}
+
 fn cmd_sbc_decode(a: Args) -> Result<()> {
     let [input, output] = a.rest.as_slice() else { bail!("usage: mpradio sbc-decode IN.sbc OUT.wav") };
     let data = std::fs::read(input)?;
@@ -346,6 +362,7 @@ fn main() {
             let cmd = a.rest.join(" ");
             control::send(&a.run_dir.join("ctl"), &cmd)
         }
+        "update" => cmd_update(a),
         "sbc-decode" => cmd_sbc_decode(a),
         other => bail!("unknown command {other}\n\n{USAGE}"),
     });

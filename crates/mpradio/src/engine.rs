@@ -19,6 +19,7 @@ use crate::playlist::{self, Playlist, PlaylistState, Position, Rng};
 use crate::rds::{self, Scroller};
 use crate::state::{self, Persister};
 use crate::storage::{self, Storage};
+use crate::updater;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -31,6 +32,12 @@ pub enum Command {
     SetFrequency(f32),
     /// Re-read the configuration files and apply what changed.
     Reload,
+    /// Look for a new release.
+    CheckUpdate,
+    /// Download and install the latest release.
+    InstallUpdate,
+    /// Exit: the supervisor starts the radio again.
+    Restart,
     Poweroff,
     Reboot,
 }
@@ -98,6 +105,7 @@ pub struct Options {
     pub reload: ConfigReload,
     /// Where to publish what is playing, for remote controls.
     pub status: Option<crate::status::Handle>,
+    pub updater: Option<Sender<updater::Job>>,
 }
 
 pub struct Engine {
@@ -124,6 +132,7 @@ pub struct Engine {
     pending_storage: Option<storage::Event>,
     reload: ConfigReload,
     status: Option<crate::status::Handle>,
+    updater: Option<Sender<updater::Job>>,
     played: usize,
     failures: usize,
     retry_at: Instant,
@@ -175,6 +184,7 @@ impl Engine {
             pending_storage: opts.initial_event,
             reload: opts.reload,
             status: opts.status,
+            updater: opts.updater,
             played: 0,
             failures: 0,
             retry_at: Instant::now(),
@@ -377,6 +387,9 @@ impl Engine {
                         }
                     }
                 }
+                Command::CheckUpdate => self.update(updater::Job::Check),
+                Command::InstallUpdate => self.update(updater::Job::Install),
+                Command::Restart => STOP.store(true, Ordering::Relaxed),
                 Command::Poweroff | Command::Reboot => {
                     self.shutdown();
                     let bin = if cmd == Command::Poweroff { "poweroff" } else { "reboot" };
@@ -385,6 +398,15 @@ impl Engine {
                     }
                 }
             },
+        }
+    }
+
+    fn update(&self, job: updater::Job) {
+        match &self.updater {
+            Some(tx) => {
+                let _ = tx.send(job);
+            }
+            None => log::warn!("updates are not available: not started by mpradio-supervise"),
         }
     }
 
@@ -397,6 +419,9 @@ impl Engine {
                     self.apply_config(cfg);
                 }
                 self.load_library(&root);
+                if let Some(tx) = &self.updater {
+                    let _ = tx.send(updater::Job::Stick(root));
+                }
                 if self.playlist.as_ref().is_some_and(|p| p.current().is_some()) {
                     self.open_current();
                 } else {
@@ -564,7 +589,9 @@ impl Engine {
             if let Some(report) = self.load.tick(self.out.child_pid()) {
                 log::info!("{report}");
             }
+            updater::HEALTHY_FRAMES.fetch_add((self.pcm.len() / CHANNELS) as u64, Ordering::Relaxed);
             if let Err(e) = written {
+                updater::HEALTHY_FRAMES.store(0, Ordering::Relaxed);
                 log::error!("output: {e}");
                 if let Err(e) = self.out.recover() {
                     log::error!("output recovery failed: {e}");

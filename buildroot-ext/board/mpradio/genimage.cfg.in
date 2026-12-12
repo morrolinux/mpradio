@@ -29,13 +29,22 @@ image sdcard.img {
 		image = "boot.vfat"
 	}
 
+	# Larger than needed, so a bigger system can replace it one day.
 	partition rootfs {
 		partition-type = 0x83
 		image = "rootfs.squashfs"
+		size = 64M
 	}
 
 	partition data {
 		partition-type = 0x83
 		image = "data.ext4"
+	}
+
+	# Room for a second system, for updates of the whole image (not used yet).
+	# Last, so that /data stays the third partition.
+	partition rootfs-b {
+		partition-type = 0x83
+		size = 64M
 	}
 }

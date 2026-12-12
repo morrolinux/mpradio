@@ -12,6 +12,7 @@ gpiocdev = "0.8.0"
 libc = "0.2.191"
 log = "0.4.35"
 sbc = { path = "../sbc" }
+mpradio-update = { path = "../update" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "ogg", "vorbis", "wav", "pcm", "alac", "adpcm", "id3v1", "id3v2", "ape"] }

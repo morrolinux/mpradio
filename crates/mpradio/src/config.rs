@@ -45,6 +45,8 @@ pub struct Config {
     /// BCM number of the push button (to ground); negative = no button.
     pub button_gpio: i32,
     pub button_chip: String,
+    /// Look for new versions when the network is connected.
+    pub update_check: bool,
 }
 
 impl Default for Config {
@@ -74,6 +76,7 @@ impl Default for Config {
             bt_enabled: true,
             button_gpio: 3,
             button_chip: "/dev/gpiochip0".into(),
+            update_check: true,
         }
     }
 }
@@ -139,6 +142,7 @@ impl Config {
                 self.button_gpio = value.parse().map_err(|_| format!("bad GPIO number {value}"))?
             }
             ("REMOTE", "buttonchip") => self.button_chip = value.to_string(),
+            ("UPDATE", "checkupdates") => self.update_check = boolean(value)?,
             ("BLUETOOTH", "name") => self.bt_name = value.to_string(),
             ("BLUETOOTH", "enabled") => self.bt_enabled = boolean(value)?,
             ("PLAYLIST", "persistentplaylist") => self.persistent_playlist = boolean(value)?,

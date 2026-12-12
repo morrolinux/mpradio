@@ -35,3 +35,6 @@ if [ -x "${BIN}" ]; then
 else
 	echo "WARNING: ${BIN} not found: image will not contain mpradio (run 'make arm')" >&2
 fi
+
+# Updates of mpradio alone check that the system under them is recent enough.
+sed -n 's/^version = "\(.*\)"/\1/p' "${REPO_DIR}/Cargo.toml" > "${TARGET_DIR}/etc/mpradio-image"

@@ -1,7 +1,66 @@
 #!/bin/sh
-# Keep mpradio running: restart it if it ever exits.
+# Keep mpradio running, and choose which one: an update waiting to be tried,
+# the update in use, or the one in this image. The files in $DIR are described
+# in crates/mpradio/src/updater.rs.
+#
+# An update that does not confirm itself (by playing for a minute) within
+# MAX_TRIES starts is given up, whatever the reason: crash, hang, power cuts.
+# This script is in the read-only image: it must work with any future update.
+
+DIR=${MPRADIO_BIN_DIR:-/data/mpradio/bin}
+IMAGE=${MPRADIO_IMAGE_BIN:-/usr/bin/mpradio}
+MAX_TRIES=3
+# The update in use crashing this many times in a row, each within QUICK
+# seconds, is set aside until the next boot.
+MAX_CRASHES=5
+QUICK=30
+
+log() {
+	echo "mpradio: $*" > "${MPRADIO_KMSG:-/dev/kmsg}"
+}
+
+now() {
+	cut -d. -f1 /proc/uptime
+}
+
+# Count a start of the new update; fails when it has no tries left, or when
+# the count cannot be saved (it could be retried forever).
+try_new() {
+	[ -L "$DIR/new" ] || return 1
+	TRIES=$(cat "$DIR/tries" 2>/dev/null)
+	case "$TRIES" in '' | *[!0-9]*) TRIES=0 ;; esac
+	if [ "$TRIES" -ge "$MAX_TRIES" ] || [ ! -x "$DIR/new" ]; then
+		log "update $(readlink "$DIR/new") does not work, going back"
+		# First the note, then the link: cut in between, it is done again.
+		readlink "$DIR/new" > "$DIR/failed.tmp" && mv "$DIR/failed.tmp" "$DIR/failed"
+		sync
+		rm -f "$DIR/new" "$DIR/tries"
+		sync
+		return 1
+	fi
+	echo $((TRIES + 1)) > "$DIR/tries.tmp" && sync && mv "$DIR/tries.tmp" "$DIR/tries" && sync
+}
+
+CRASHES=0
 while true; do
-	/usr/bin/mpradio run
-	echo "mpradio exited with status $?, restarting" > /dev/kmsg
+	if try_new; then
+		MPRADIO_SLOT=new BIN=$DIR/new
+	elif [ -x "$DIR/current" ] && [ "$CRASHES" -lt "$MAX_CRASHES" ]; then
+		MPRADIO_SLOT=current BIN=$DIR/current
+	else
+		MPRADIO_SLOT=image BIN=$IMAGE
+	fi
+	export MPRADIO_SLOT
+	START=$(now)
+	"$BIN" run "$@"
+	STATUS=$?
+	log "$MPRADIO_SLOT exited with status $STATUS, restarting"
+	if [ "$MPRADIO_SLOT" = current ]; then
+		if [ "$STATUS" -ne 0 ] && [ $(($(now) - START)) -lt "$QUICK" ]; then
+			CRASHES=$((CRASHES + 1))
+		else
+			CRASHES=0
+		fi
+	fi
 	sleep 1
 done

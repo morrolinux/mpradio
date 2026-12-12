@@ -15,5 +15,5 @@ TTY=()
 exec podman run --rm "${TTY[@]}" --userns=keep-id --security-opt label=disable \
     -v "$ROOT":/src -w /src \
     -v mpradio-cargo-registry:/opt/cargo/registry \
-    -e CARGO_TARGET_DIR=/src/target \
+    -e CARGO_TARGET_DIR=/src/target -e MPRADIO_SIGNING_KEY \
     "$IMAGE" "$@"

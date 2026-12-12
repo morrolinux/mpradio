@@ -9,7 +9,7 @@
 //! |--------|-----------|--------------|-----------------------------------------------------|
 //! | config | `...7001` | read, write  | read: JSON of the editable settings; write: `key=value` lines |
 //! | ctl    | `...7002` | write        | a control command (`next`, `toggle`, ...) or `reset` |
-//! | status | `...7003` | read, notify | JSON: source, paused, title, artist, frequency, result |
+//! | status | `...7003` | read, notify | JSON: source, paused, title, artist, frequency, result, version, update |
 //!
 //! Settings written here go to `/data/mpradio/mpradio.conf`, which overrides
 //! the file on the USB stick, and are applied at once (`Command::Reload`).
@@ -81,6 +81,7 @@ const SETTINGS: &[(&str, &str, Kind)] = &[
     ("RDS", "charsJump", Kind::Int(1, 8)),
     ("RDS", "scrollPs", Kind::Bool),
     ("RDS", "pty", Kind::Int(0, 31)),
+    ("UPDATE", "checkUpdates", Kind::Bool),
 ];
 
 /// Validate one `key=value` line: returns (section, canonical key, value).
@@ -188,6 +189,7 @@ fn config_json(cfg: &Config) -> Vec<u8> {
         "charsJump": cfg.rds_chars_jump,
         "scrollPs": cfg.rds_scroll_ps,
         "pty": cfg.pty,
+        "checkUpdates": cfg.update_check,
     })
     .to_string()
     .into_bytes()
@@ -196,6 +198,12 @@ fn config_json(cfg: &Config) -> Vec<u8> {
 fn status_json(s: &Snapshot, result: &str) -> Vec<u8> {
     let cut = |o: &Option<String>| o.as_deref().unwrap_or("").chars().take(64).collect::<String>();
     serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "update": {
+            "state": s.update.state,
+            "version": s.update.version,
+            "error": s.update.error.chars().take(80).collect::<String>(),
+        },
         "source": s.source,
         "paused": s.paused,
         "title": cut(&s.track.title),

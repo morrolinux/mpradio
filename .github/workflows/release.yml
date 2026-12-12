@@ -53,10 +53,18 @@ jobs:
             grep -q "squashfs-root/$f\$" rootfs.txt || { echo "::error::$f is not in the image"; exit 1; }
           done
 
+      # Radios install it by themselves from the stick, or on request from the
+      # latest release. The key's public half is crates/update/src/release.pub.
+      - name: Sign the update file
+        env:
+          MPRADIO_SIGNING_KEY: ${{ secrets.MPRADIO_SIGNING_KEY }}
+        run: tools/dev.sh make update
+
       - name: Package
         run: |
           mkdir dist
           xz -T0 -9 -c .build/output/images/sdcard.img > "dist/mpradio-$VERSION-armv6.img.xz"
+          cp .build/mpradio-update.mpu .build/mpradio-update.json dist/
           cp target/arm-unknown-linux-musleabihf/release/mpradio "dist/mpradio-$VERSION-armv6"
           cd dist
           sha256sum -- * > SHA256SUMS

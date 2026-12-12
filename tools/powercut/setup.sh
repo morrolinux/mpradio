@@ -35,7 +35,7 @@ cp "$IMG/data.ext4" data.ext4
 debugfs -w -R "write $HERE/pace.sh pace.sh" data.ext4 >/dev/null
 debugfs -w -R "set_inode_field /pace.sh mode 0100755" data.ext4 >/dev/null
 cp "$IMG/sdcard.img" base.img
-truncate -s 256M base.img   # QEMU's SD wants a power of two
+truncate -s 512M base.img   # QEMU's SD wants a power of two
 start=$(sfdisk -J base.img | python3 -c 'import json,sys; print(json.load(sys.stdin)["partitiontable"]["partitions"][2]["start"])')
 dd if=data.ext4 of=base.img bs=512 seek="$start" conv=notrunc status=none
 rm data.ext4
