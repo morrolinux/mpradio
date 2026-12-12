@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "mpradio"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "gpiocdev",
@@ -590,7 +590,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "sbc"
-version = "0.1.0"
+version = "2.0.0"
 
 [[package]]
 name = "serde"

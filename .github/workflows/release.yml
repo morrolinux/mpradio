@@ -1,0 +1,97 @@
+# Builds the SD card image and attaches it to a GitHub release.
+#
+# Runs on every v* tag: pushing one creates the release (its notes are the
+# tag's message); publishing a release from the GitHub page creates the tag, so
+# it ends up here too and the files are added to that release.
+# Started by hand (Actions -> Release -> Run workflow) it only builds: the files
+# are left as an artifact of the run.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read the version and check it against the tag
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build the container
+        run: tools/dev.sh true
+
+      - name: Test
+        run: tools/dev.sh make test
+
+      - name: Build the image
+        run: tools/dev.sh make image
+
+      # post-build.sh only warns when the binary is missing.
+      - name: Check the image contents
+        run: |
+          tools/dev.sh unsquashfs -ll .build/output/images/rootfs.squashfs > rootfs.txt
+          for f in usr/bin/mpradio usr/bin/pi_fm_adv usr/libexec/bluetooth/bluetoothd; do
+            grep -q "squashfs-root/$f\$" rootfs.txt || { echo "::error::$f is not in the image"; exit 1; }
+          done
+
+      - name: Package
+        run: |
+          mkdir dist
+          xz -T0 -9 -c .build/output/images/sdcard.img > "dist/mpradio-$VERSION-armv6.img.xz"
+          cp target/arm-unknown-linux-musleabihf/release/mpradio "dist/mpradio-$VERSION-armv6"
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          ls -l
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Publish the release
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            # checkout replaces an annotated tag with the commit it points to
+            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            gh release create "$TAG" dist/* --verify-tag --title "mpradio $TAG" --notes-from-tag
+          fi

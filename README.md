@@ -32,6 +32,16 @@ speaker** for your phone, and broadcasts it on FM.
 FM transmission uses [PiFmAdv](https://github.com/miegl/PiFmAdv) on GPIO 4.
 Its successor [txengine](https://github.com/miegl/txengine) does not support ARMv6 (Pi 1/Zero).
 
+## Installing
+
+Download `mpradio-*-armv6.img.xz` from the
+[latest release](https://github.com/morrolinux/mpradio/releases/latest) and write it to an SD card
+with Raspberry Pi Imager ("Use custom", no need to unpack it). It runs on the Pi 1 (A/B/A+/B+);
+the Zero and Zero W share the same image but have not been tested.
+
+> SSH is enabled on the Ethernet port with a public password (`root` / `mpradio`):
+> do not connect the Pi to a network you do not trust.
+
 ## Building
 
 Everything builds inside a container (podman):
@@ -45,6 +55,10 @@ tools/dev.sh make image    # SD card image: .build/output/images/sdcard.img (fir
 Flash `sdcard.img` to an SD card (`dd` or Raspberry Pi Imager → "custom image").
 The static binary also runs on an existing Raspberry Pi OS install, for quick tests:
 `sudo ./mpradio run` (needs `pi_fm_adv` in `PATH`).
+
+To release a version: set it in `Cargo.toml`, commit, then push an annotated tag `vX.Y.Z` whose
+message is the release notes. [GitHub Actions](.github/workflows/release.yml) builds the image and
+publishes the release.
 
 Try it on a PC without a Pi:
 
