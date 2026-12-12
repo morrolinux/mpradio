@@ -20,6 +20,7 @@ pub fn parse(line: &str) -> Option<Command> {
         "resume" | "play" => Command::Resume,
         "toggle" => Command::TogglePause,
         "rescan" => Command::Rescan,
+        "reload" => Command::Reload,
         "frequency" | "freq" => Command::SetFrequency(words.next()?.parse().ok()?),
         "poweroff" | "shutdown" => Command::Poweroff,
         "reboot" => Command::Reboot,

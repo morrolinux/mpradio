@@ -19,7 +19,12 @@ speaker** for your phone, and broadcasts it on FM.
 - Read-only root filesystem and read-only USB mount: pulling the plug is safe
 - Fast boot (BusyBox init, no systemd), transmitter restarted automatically if it dies
 - Push button: next / pause / power off (and power on again), GPIO configurable
-- Control FIFO: `mpradio ctl next|previous|pause|resume|rescan|freq 101.5|poweroff|reboot`
+- Control FIFO: `mpradio ctl next|previous|pause|resume|rescan|reload|freq 101.5|poweroff|reboot`
+- Phone remote over Bluetooth Low Energy, no app to install: open
+  <https://morrolinux.github.io/mpradio/> in Chrome on Android (installable, works offline),
+  change frequency, gains, playlist and RDS settings, skip and pause, see what is on air.
+  Settings are saved to `/data/mpradio/mpradio.conf` (overrides the stick) and applied at once;
+  protocol in `crates/mpradio/src/ble.rs`, page in `remote/`
 - Log: `tail -f /run/mpradio/mpradio.log` (ssh); every 30 s a CPU load line
 
 FM transmission uses [PiFmAdv](https://github.com/miegl/PiFmAdv) on GPIO 4.

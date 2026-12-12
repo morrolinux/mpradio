@@ -5,7 +5,7 @@
 //! streaming, and decodes the SBC frames itself (crate `sbc`).
 
 mod a2dp;
-mod dbus;
+pub(crate) mod dbus;
 pub mod ring;
 
 use std::collections::HashMap;

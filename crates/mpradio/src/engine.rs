@@ -29,6 +29,8 @@ pub enum Command {
     TogglePause,
     Rescan,
     SetFrequency(f32),
+    /// Re-read the configuration files and apply what changed.
+    Reload,
     Poweroff,
     Reboot,
 }
@@ -94,6 +96,8 @@ pub struct Options {
     pub initial_event: Option<storage::Event>,
     /// Re-read the configuration for a newly mounted stick.
     pub reload: ConfigReload,
+    /// Where to publish what is playing, for remote controls.
+    pub status: Option<crate::status::Handle>,
 }
 
 pub struct Engine {
@@ -119,6 +123,7 @@ pub struct Engine {
     play_once: bool,
     pending_storage: Option<storage::Event>,
     reload: ConfigReload,
+    status: Option<crate::status::Handle>,
     played: usize,
     failures: usize,
     retry_at: Instant,
@@ -169,6 +174,7 @@ impl Engine {
             play_once: opts.play_once,
             pending_storage: opts.initial_event,
             reload: opts.reload,
+            status: opts.status,
             played: 0,
             failures: 0,
             retry_at: Instant::now(),
@@ -189,6 +195,26 @@ impl Engine {
         let ps_text = if self.cfg.rds_scroll_ps && info.is_some() && !text.is_empty() { &text } else { &station };
         self.ps = Scroller::new(ps_text, 8, self.cfg.rds_chars_jump, interval.max(rds::PS_MIN_INTERVAL));
         self.rt = Scroller::new(&text, 64, self.cfg.rds_chars_jump, interval);
+        self.publish();
+    }
+
+    /// Metadata of what the current source is playing.
+    fn current_info(&self) -> Option<TrackInfo> {
+        match self.source {
+            Source::Bluetooth => Some(self.bt_info.clone()),
+            Source::Storage => self.track.as_ref().map(|t| t.decoder.info().clone()),
+            Source::Idle => None,
+        }
+    }
+
+    fn publish(&self) {
+        let Some(h) = &self.status else { return };
+        let source = match self.source {
+            Source::Idle => "idle",
+            Source::Storage => "storage",
+            Source::Bluetooth => "bluetooth",
+        };
+        crate::status::publish(h, &self.cfg, source, self.paused, &self.current_info().unwrap_or_default());
     }
 
     fn load_library(&mut self, root: &Path) {
@@ -292,6 +318,11 @@ impl Engine {
     }
 
     fn handle(&mut self, ev: Event) {
+        self.handle_event(ev);
+        self.publish();
+    }
+
+    fn handle_event(&mut self, ev: Event) {
         match ev {
             Event::BtTrack(info) => {
                 // Phones repeat unchanged metadata: restarting the scroll on
@@ -334,6 +365,18 @@ impl Engine {
                         self.cfg.frequency = f;
                     }
                 }
+                Command::Reload => {
+                    let new = (self.reload)(self.root.as_deref());
+                    if new != self.cfg {
+                        let rescan = new.shuffle != self.cfg.shuffle
+                            || new.persistent_playlist != self.cfg.persistent_playlist
+                            || new.file_formats != self.cfg.file_formats;
+                        self.apply_config(new);
+                        if rescan {
+                            self.handle_event(Event::Command(Command::Rescan));
+                        }
+                    }
+                }
                 Command::Poweroff | Command::Reboot => {
                     self.shutdown();
                     let bin = if cmd == Command::Poweroff { "poweroff" } else { "reboot" };
@@ -374,7 +417,7 @@ impl Engine {
     /// Apply a configuration read after start-up (the stick's file differs
     /// from the cached copy the radio started with).
     fn apply_config(&mut self, new: Config) {
-        log::info!("configuration changed on the USB stick, applying");
+        log::info!("configuration changed, applying");
         if new.button_gpio != self.cfg.button_gpio
             || new.bt_name != self.cfg.bt_name
             || new.bt_enabled != self.cfg.bt_enabled
@@ -392,11 +435,7 @@ impl Engine {
         if restart_tx && let Err(e) = self.out.reconfigure(&self.cfg) {
             log::error!("transmitter reconfiguration: {e}");
         }
-        let info = match self.source {
-            Source::Bluetooth => Some(self.bt_info.clone()),
-            Source::Storage => self.track.as_ref().map(|t| t.decoder.info().clone()),
-            Source::Idle => None,
-        };
+        let info = self.current_info();
         self.set_rds(info.as_ref());
     }
 

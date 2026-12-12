@@ -1,6 +1,7 @@
 //! mpradio — FM/RDS pirate radio for the Raspberry Pi.
 
 mod audio;
+mod ble;
 mod bt;
 mod button;
 mod config;
@@ -12,6 +13,7 @@ mod playlist;
 mod rds;
 mod state;
 mod stats;
+mod status;
 mod storage;
 
 use std::path::{Path, PathBuf};
@@ -29,7 +31,7 @@ USAGE:
   mpradio bench FILE...          measure decoding speed (x real time)
   mpradio ctl COMMAND [ARG]      send a command to the running daemon:
                                  next previous pause resume toggle rescan
-                                 freq MHZ poweroff reboot
+                                 reload freq MHZ poweroff reboot
   mpradio sbc-decode IN.sbc OUT.wav   decode a raw SBC stream (debugging)
 
 OPTIONS (run, play):
@@ -198,6 +200,10 @@ fn cmd_run(a: Args) -> Result<()> {
     control::spawn(&a.run_dir.join("ctl"), tx.clone()).context("control FIFO")?;
     button::spawn(&cfg.button_chip, cfg.button_gpio, tx.clone());
     let bt = if a.bt && cfg.bt_enabled { bt::start(&cfg, tx.clone()) } else { None };
+    let status = status::handle();
+    if a.bt && cfg.bt_enabled {
+        ble::start(&cfg.bt_name, tx.clone(), status.clone(), a.data_dir.clone());
+    }
     let mut eng = engine::Engine::new(
         cfg,
         out,
@@ -209,6 +215,7 @@ fn cmd_run(a: Args) -> Result<()> {
             play_once: a.once,
             initial_event: first_event,
             reload: Box::new(move |root: Option<&Path>| source.load(root)),
+            status: Some(status),
         },
     );
     eng.run();

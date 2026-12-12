@@ -144,9 +144,13 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 - [ ] Output analogico (jack 3.5) via ALSA
 
 ### M5 — Companion app / controllo remoto
-- [ ] Server BLE GATT (via BlueZ `GattManager1`): frequenza, PS, playlist, next/prev, stato
+- [x] Server BLE GATT (via BlueZ `GattManager1`) + advertising LE: impostazioni, next/prev/pausa, stato
+      con notifiche (`ble.rs`); impostazioni in `/data/mpradio/mpradio.conf`, applicate a caldo (`reload`)
+- [x] App: pagina Web Bluetooth installabile (PWA, offline) in `remote/`, pubblicata su GitHub Pages
+      (branch `gh-pages`) — niente toolchain Android; verificata con un Pixel 8 sul Pi 1 (2026-12-12)
 - [ ] Ricezione file: OPP (obexd, "Condividi → Bluetooth") e/o Wi-Fi on-demand + HTTP (Pi Zero W)
-- [ ] Nuova app Android (Kotlin, BLE) — riferimento storico: github.com/morrolinux/mpradio-remote (RFCOMM)
+- [ ] (Opzionale) App Android nativa (Kotlin, BLE) se la PWA non basta — riferimento storico:
+      github.com/morrolinux/mpradio-remote (RFCOMM)
 
 ### M6 — Motore FM nativo (opzionale, lungo termine)
 - [ ] Port in Rust del modulatore BCM2835 (DMA + PLLC/clock divider + MPX/RDS) ottimizzato per ARMv6,
@@ -224,3 +228,11 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   `e2fsck -y` solo se il mount fallisce (~2.7 s in QEMU), ultima risorsa `mke2fs`. Verificato sugli stati
   strappati: si ripara e riprende la riproduzione. In QEMU serve anche `dwc_otg.fiq_enable=0
   dwc_otg.fiq_fsm_enable=0` per la chiavetta USB emulata.
+- 2026-12-12 — **Telecomando BLE** (M5). Lezioni da BlueZ 5.79 + Android: (1) gli handle GATT seguono
+  l'ordine di `GetManagedObjects` e il `fdo::ObjectManager` di zbus lo dà in ordine di hash → handle
+  diversi a ogni avvio, cache GATT del telefono abbinato non più valida: handle fissi (0x0080…) e
+  `GetManagedObjects` nostro, ordinato; (2) BlueZ mette il CCC nel primo slot libero del servizio: con
+  le caratteristiche fuori ordine finiva sovrascritto → "GATT Error: Not supported" su `startNotifications`;
+  (3) in Web Bluetooth anche `readValue()` emette `characteristicvaluechanged`: rileggere dal gestore
+  crea un loop che satura la coda GATT di Android → ogni operazione GATT passa da una coda. Debug utile
+  sul Pi: `kill -USR2 $(pidof bluetoothd)` attiva/disattiva i log di debug in `/var/log/messages`.
