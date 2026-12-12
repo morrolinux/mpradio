@@ -97,6 +97,27 @@
       <label>PTY <input type="number" data-key="pty" min="0" max="31" step="1"></label>
     </section>
 
+    <section>
+      <h2>Aggiornamenti</h2>
+      <div id="version">–</div>
+      <div class="meta" id="update"></div>
+      <label>Controlla ogni giorno <input type="checkbox" data-key="checkUpdates"></label>
+      <div class="row">
+        <button data-cmd="check-update">Controlla ora</button>
+        <button id="update-install" hidden>Installa</button>
+      </div>
+      <div id="phone" hidden>
+        <div class="meta" id="phone-info" style="margin-top:12px">Anche con la radio senza rete, via Bluetooth:</div>
+        <progress id="phone-progress" max="1" value="0" style="width:100%" hidden></progress>
+        <div class="row">
+          <button id="phone-send" hidden></button>
+          <button id="phone-pick">Invia un file…</button>
+          <button id="phone-stop" hidden>Interrompi</button>
+        </div>
+        <input type="file" id="phone-file" hidden>
+      </div>
+    </section>
+
     <button class="primary" id="save">Applica</button>
     <button class="link" id="reset">Ripristina le impostazioni della chiavetta</button>
   </fieldset>
@@ -107,6 +128,7 @@ const SERVICE = "5e6d7000-0b5e-4c2a-9d1f-6d7072616469";
 const CONFIG  = "5e6d7001-0b5e-4c2a-9d1f-6d7072616469";
 const CTL     = "5e6d7002-0b5e-4c2a-9d1f-6d7072616469";
 const STATUS  = "5e6d7003-0b5e-4c2a-9d1f-6d7072616469";
+const UPDATE  = "5e6d7005-0b5e-4c2a-9d1f-6d7072616469"; // see Upload in crates/mpradio/src/updater.rs
 
 const $ = (s) => document.querySelector(s);
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -146,7 +168,28 @@ function showStatus(s) {
   $("#title").textContent = s.title || (s.source === "idle" ? "In attesa di una sorgente" : "–");
   const src = { storage: "Chiavetta", bluetooth: "Bluetooth", idle: "Nessuna sorgente" }[s.source] || s.source;
   $("#meta").textContent = [s.artist, `${src} · ${s.frequency} MHz`, s.paused ? "in pausa" : ""].filter(Boolean).join(" — ");
+  showUpdate(s);
   if (s.result) log(s.result, s.result.startsWith("error") ? "err" : "ok");
+}
+
+let radio = {};
+function showUpdate(s) {
+  const u = s.update || {};
+  radio = { version: s.version, ...u };
+  showPhoneUpdate();
+  $("#version").textContent = s.version ? `mpradio ${s.version}` : "Versione senza aggiornamenti automatici";
+  $("#update").textContent = {
+    latest: "È la versione più recente",
+    available: `Disponibile la ${u.version}`,
+    downloading: "Scarico l'aggiornamento…",
+    installing: "Installo l'aggiornamento…",
+    restarting: `Riavvio con la ${u.version}: riconnettiti tra qualche secondo`,
+    trial: `In prova la ${u.version}: tieni accesa la radio per un minuto`,
+    updated: `Aggiornata alla ${u.version}`,
+    failed: `La ${u.version} non funzionava: ripristinata la versione precedente`,
+    error: `Errore: ${u.error}`,
+  }[u.state] || "";
+  $("#update-install").hidden = u.state !== "available";
 }
 
 const readJson = (ch) => gatt(() => ch.readValue()).then((v) => JSON.parse(dec.decode(v)));
@@ -175,19 +218,170 @@ async function connect() {
       optionalServices: [SERVICE],
     });
     device.addEventListener("gattserverdisconnected", () => { setConnected(false); log("Disconnesso"); });
-    log("Connessione…");
-    const svc = await (await device.gatt.connect()).getPrimaryService(SERVICE);
-    for (const [name, uuid] of Object.entries({ CONFIG, CTL, STATUS }))
-      chars[name] = await svc.getCharacteristic(uuid);
-    chars.STATUS.addEventListener("characteristicvaluechanged", onStatus);
-    await gatt(() => chars.STATUS.startNotifications());
-    showStatus(await readJson(chars.STATUS));
-    await loadConfig();
-    setConnected(true);
-    log("Connesso", "ok");
+    await attach();
   } catch (e) {
     log(errText(e), "err");
   }
+}
+
+async function attach() {
+  log("Connessione…");
+  const svc = await (await device.gatt.connect()).getPrimaryService(SERVICE);
+  for (const [name, uuid] of Object.entries({ CONFIG, CTL, STATUS }))
+    chars[name] = await svc.getCharacteristic(uuid);
+  // Radios up to 2.0.0 do not have it.
+  chars.UPDATE = await svc.getCharacteristic(UPDATE).catch((e) => { if (e.name !== "NotFoundError") throw e; });
+  $("#phone").hidden = !chars.UPDATE;
+  chars.STATUS.addEventListener("characteristicvaluechanged", onStatus);
+  await gatt(() => chars.STATUS.startNotifications());
+  showStatus(await readJson(chars.STATUS));
+  await loadConfig();
+  setConnected(true);
+  log("Connesso", "ok");
+}
+
+// ---- Updates sent by the phone: the radio needs no network.
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let phoneUpdate = null; // { data, version, id }, ready to send
+let sending = null; // { stop }
+
+const newer = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  const i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
+};
+
+// Format: crates/update/src/lib.rs. The radio checks the signature.
+function parseUpdate(buffer) {
+  const data = new Uint8Array(buffer), view = new DataView(buffer);
+  if (data.length < 76 || dec.decode(data.subarray(0, 8)) !== "MPRADIO1") throw new Error("Non è un file di aggiornamento di mpradio");
+  const { version } = JSON.parse(dec.decode(data.subarray(76, 76 + view.getUint32(72, true))));
+  const id = [...data.subarray(8, 24)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return { data, version, id };
+}
+
+// The service worker keeps a copy: fetched once online, it can be sent later
+// with no network at all.
+async function fetchUpdate() {
+  try {
+    const r = await fetch("update/mpradio-update.mpu", { cache: "no-cache" });
+    if (r.ok) { phoneUpdate = parseUpdate(await r.arrayBuffer()); showPhoneUpdate(); }
+  } catch { /* offline, or nothing published yet */ }
+}
+
+function showPhoneUpdate() {
+  const useful = phoneUpdate && radio.version && newer(phoneUpdate.version, radio.version);
+  $("#phone-send").hidden = !useful || !!sending;
+  if (useful) $("#phone-send").textContent = `Invia la ${phoneUpdate.version}`;
+  $("#phone-pick").hidden = !!sending;
+  $("#phone-stop").hidden = $("#phone-progress").hidden = !sending;
+}
+
+const uploadState = () => readJson(chars.UPDATE);
+
+function uploadPiece(offset, bytes, reply = false) {
+  const m = new Uint8Array(4 + bytes.length);
+  new DataView(m.buffer).setUint32(0, offset, true);
+  m.set(bytes, 4);
+  return gatt(() => reply ? chars.UPDATE.writeValueWithResponse(m) : chars.UPDATE.writeValueWithoutResponse(m));
+}
+
+// Send the rest of the file over the current connection.
+async function uploadRest({ data, id }, job, progress) {
+  await uploadPiece(0xffffffff, enc.encode(JSON.stringify({ size: data.length, id })), true);
+  let state = await uploadState();
+  if (state.error) throw Object.assign(new Error(state.error), { final: true });
+  let have = state.have, size = 0, stuck = 0;
+  while (have < data.length) {
+    if (job.stop) throw Object.assign(new Error("Invio interrotto"), { final: true });
+    // First a single piece, to see how much of it gets through (the MTU).
+    const burst = size ? 24 : 1;
+    let at = have;
+    for (let i = 0; i < burst && at < data.length; i++) {
+      const piece = data.subarray(at, at + (size || 508));
+      await uploadPiece(at, piece);
+      at += piece.length;
+    }
+    state = await uploadState();
+    // The last pieces may still be on their way to the program.
+    if (size && state.have < at) { await sleep(100); state = await uploadState(); }
+    if (state.error || state.id !== id) throw Object.assign(new Error(state.error || "Un altro telefono sta inviando un aggiornamento"), { final: true });
+    if (!size) size = state.have - have;
+    stuck = state.have > have ? 0 : stuck + 1;
+    if (stuck > 5) throw new Error("La radio non riceve");
+    have = state.have;
+    progress(have);
+  }
+}
+
+async function sendUpdate(update) {
+  const { data, version } = update;
+  if (radio.version && !newer(version, radio.version)) { log(`La radio ha già la ${radio.version}, il file è la ${version}`, "err"); return; }
+  if (!confirm(`Inviare la ${version} alla radio? Ci vuole qualche minuto: tieni il telefono vicino e questa pagina aperta.`)) return;
+  const job = sending = { stop: false };
+  const wake = await navigator.wakeLock?.request("screen").catch(() => null);
+  const t0 = Date.now();
+  let first = null, sent = 0;
+  const progress = (have) => {
+    first ??= have;
+    sent = have;
+    $("#phone-progress").value = have / data.length;
+    const rate = (have - first) / (Date.now() - t0) || 0; // bytes per ms
+    const left = rate ? ` · ancora ${Math.ceil((data.length - have) / rate / 1000)} s` : "";
+    $("#phone-info").textContent = `Invio la ${version}: ${Math.floor(100 * have / data.length)}%${left}`;
+  };
+  showPhoneUpdate();
+  progress(0);
+  first = null;
+  try {
+    for (let failures = 0; ;) {
+      const before = sent;
+      try {
+        if (!device.gatt.connected) await attach();
+        await uploadRest(update, job, progress);
+        break;
+      } catch (e) {
+        if (sent > before) failures = 0;
+        if (e.final || job.stop || ++failures > 5) throw e;
+        $("#phone-info").textContent = "Connessione persa, riprovo…";
+        await sleep(2000);
+      }
+    }
+    $("#phone-info").textContent = "Inviato: la radio controlla e installa…";
+    await awaitRestart(version);
+  } catch (e) {
+    $("#phone-info").textContent = errText(e) + (sent < data.length ? ". Reinviando si riprende da dove era rimasto." : "");
+    log(errText(e), "err");
+  } finally {
+    sending = null;
+    wake?.release();
+    showPhoneUpdate();
+  }
+}
+
+// The radio restarts with the new version: its Bluetooth service goes away
+// and comes back, and has to be discovered again.
+async function awaitRestart(version) {
+  const end = Date.now() + 120_000;
+  if (device.gatt.connected) await readJson(chars.STATUS).then(showStatus).catch(() => {});
+  while (radio.state !== "restarting" && device.gatt.connected) {
+    if (radio.state === "error") throw new Error(`La radio ha rifiutato l'aggiornamento: ${radio.error}`);
+    if (Date.now() > end) throw new Error("Nessuna risposta dalla radio");
+    await sleep(300);
+  }
+  $("#phone-info").textContent = "La radio si riavvia…";
+  await sleep(6000);
+  while (Date.now() < end) {
+    try {
+      if (device.gatt.connected) device.gatt.disconnect();
+      await sleep(1000);
+      await attach();
+      if (radio.version === version) { $("#phone-info").textContent = `La radio ora ha la ${version}`; return; }
+    } catch { /* not back yet */ }
+    await sleep(3000);
+  }
+  throw new Error(radio.version ? `La radio è ancora alla ${radio.version}` : "La radio non è tornata");
 }
 
 async function save() {
@@ -215,6 +409,17 @@ $("#connect").onclick = () => device?.gatt.connected ? device.gatt.disconnect() 
 $("#save").onclick = save;
 $("#reset").onclick = () => confirm("Tornare alle impostazioni del file sulla chiavetta?") && command("reset");
 for (const b of document.querySelectorAll("[data-cmd]")) b.onclick = () => command(b.dataset.cmd);
+$("#update-install").onclick = () => confirm("Installare l'aggiornamento? La radio si interrompe per qualche secondo.") && command("update");
+$("#phone-send").onclick = () => sendUpdate(phoneUpdate);
+$("#phone-stop").onclick = () => { if (sending) sending.stop = true; };
+$("#phone-pick").onclick = () => $("#phone-file").click();
+$("#phone-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try { await sendUpdate(parseUpdate(await file.arrayBuffer())); } catch (err) { log(errText(err), "err"); }
+};
+fetchUpdate();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
