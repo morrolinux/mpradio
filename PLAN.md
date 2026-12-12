@@ -158,9 +158,9 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
 ### M7 — Aggiornamenti OTA
 - [x] Livello 1: solo `mpradio`, in `/data/mpradio/bin` (`updater.rs`, `crates/update`, `mpradio-supervise`):
       firma Ed25519, prova di un minuto, rollback automatico; da chiavetta, rete (GitHub Releases) e ssh
-- [ ] Prova sul Pi 1: flash della 2.1.0, poi 2.2.0 (coda/ricerca/playlist, branch `queue`) via OTA
+- [x] Prova sul Pi 1: flash della 2.1.0, poi 2.2.0 (coda/ricerca/playlist) via Bluetooth dal telefono (2026-12-12)
 - [x] Invio dall'app via BLE (caratteristica `...7005`, `Upload` in `updater.rs`): pezzi senza risposta con offset,
-      ripresa dopo una disconnessione. Provato su PC con un finto BlueZ; velocità reale da misurare sul Pi 1
+      ripresa dopo una disconnessione. Sul Pi 1: 1,9 MB in ~150 s (~13 KB/s), con varie disconnessioni riprese da sole
 - [ ] Livello 2 (sistema intero, A/B): spazio già riservato (p2 da 64 MB, p4 vuota da 64 MB); da verificare
       `tryboot` sul Pi 1; kernel doppio nella partizione di boot
 
@@ -258,3 +258,6 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   La ricerca gira sulla radio, su nomi di file e cartelle (leggere i tag di tutta la chiavetta costerebbe
   troppo sul Pi 1). In coda i brani scelti dall'utente (`pinned`) precedono il resto della libreria. Lezione:
   togliere dal DOM la riga trascinata le fa perdere la pointer capture → si spostano le righe vicine.
+- 2026-12-12 — **Primo OTA reale** (2.1.0 → 2.2.0, telefono → Pi 1 via BLE): riuscito. L'app però restava ferma su
+  "restarting": `gatt.connect()` può non concludersi mai → timeout su ogni operazione GATT e connessione.
+  Da capire: perché la connessione cade più volte durante l'invio.
