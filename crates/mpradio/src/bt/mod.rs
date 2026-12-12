@@ -30,6 +30,10 @@ const ENDPOINT_PATH: &str = "/org/mpradio/a2dp_sbc_sink";
 /// the signal announcing it was missed.
 const TRACK_POLL_EVERY: Duration = Duration::from_secs(3);
 
+/// How late the audio is heard, as told to the phone: our buffer, and PiFmAdv's
+/// DMA ring (281 ms) and input block (18 ms).
+const DELAY_MS: u16 = ring::TARGET_MS as u16 + 300;
+
 /// Messages handled by the Bluetooth thread.
 #[derive(Debug)]
 pub(crate) enum Msg {
@@ -268,6 +272,10 @@ fn run(name: &str, ring: &Arc<BtRing>, events: &Sender<Event>, control_rx: &Rece
                                 t.stop = Arc::new(AtomicBool::new(false));
                                 t.reading = true;
                                 a2dp::spawn_reader(fd, mtu, t.path.clone(), ring.clone(), t.stop.clone(), tx.clone());
+                                match dbus::report_delay(&conn, &t.path, DELAY_MS) {
+                                    Ok(()) => log::info!("bluetooth: told the phone the audio is {DELAY_MS} ms late"),
+                                    Err(e) => log::info!("bluetooth: the phone does not take our delay: {e:#}"),
+                                }
                             }
                             Err(e) => log::warn!("bluetooth: acquire: {e:#}"),
                         },

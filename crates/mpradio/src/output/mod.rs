@@ -21,6 +21,10 @@ pub trait Output: Send {
     fn reconfigure(&mut self, cfg: &crate::config::Config) -> io::Result<()> {
         self.set_frequency(cfg.frequency)
     }
+    /// Frames written and not yet read by the transmitter, if it can be known.
+    fn queued(&self) -> Option<usize> {
+        None
+    }
     /// PID of the transmitter process, if any (load statistics).
     fn child_pid(&self) -> Option<u32> {
         None

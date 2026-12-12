@@ -194,6 +194,14 @@ impl super::Output for PiFmAdv {
         self.spawn()
     }
 
+    fn queued(&self) -> Option<usize> {
+        let (_, stdin) = self.child.as_ref()?;
+        let mut bytes: libc::c_int = 0;
+        // SAFETY: FIONREAD stores an int; it works on both ends of a pipe.
+        let r = unsafe { libc::ioctl(stdin.as_raw_fd(), libc::FIONREAD as _, &mut bytes) };
+        (r == 0).then_some(bytes as usize / (2 * CHANNELS))
+    }
+
     fn child_pid(&self) -> Option<u32> {
         self.child.as_ref().map(|(c, _)| c.id())
     }

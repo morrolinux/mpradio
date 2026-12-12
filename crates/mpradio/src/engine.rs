@@ -69,6 +69,12 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 
 /// Frames per block when not decoding (silence / Bluetooth): ~23 ms.
 const BLOCK_FRAMES: usize = 1024;
+/// With Bluetooth (and silence) the pipe to the transmitter is topped up below
+/// this many frames, ~60 ms, instead of kept full (~370 ms): all it holds is
+/// latency. PiFmAdv itself is 281 ms ahead.
+const PIPE_LOW: usize = 2646;
+/// How much of the 281 ms PiFmAdv is ahead may go by waiting for late packets.
+const MAX_SLACK: Duration = Duration::from_millis(150);
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 const POLL_EVERY: Duration = Duration::from_secs(1);
 /// "Previous" within this many seconds of a track start goes to the previous
@@ -111,6 +117,21 @@ pub struct Options {
     pub updater: Option<Sender<updater::Job>>,
 }
 
+/// How long the transmitter can still be left without data: it eats into its
+/// own buffer while the pipe is empty, and slowly refills it afterwards.
+struct Slack {
+    left: Duration,
+    at: Instant,
+}
+
+impl Slack {
+    fn update(&mut self, starving: bool, now: Instant) {
+        let dt = now - self.at;
+        self.at = now;
+        self.left = if starving { self.left.saturating_sub(dt) } else { (self.left + dt / 4).min(MAX_SLACK) };
+    }
+}
+
 pub struct Engine {
     cfg: Config,
     out: Box<dyn Output>,
@@ -145,6 +166,7 @@ pub struct Engine {
     failures: usize,
     retry_at: Instant,
     load: crate::stats::LoadMonitor,
+    slack: Slack,
     f32buf: Vec<f32>,
     pcm: Vec<i16>,
 }
@@ -200,6 +222,7 @@ impl Engine {
             failures: 0,
             retry_at: Instant::now(),
             load: crate::stats::LoadMonitor::new(Duration::from_secs(30)),
+            slack: Slack { left: MAX_SLACK, at: Instant::now() },
             f32buf: Vec::new(),
             pcm: Vec::new(),
         }
@@ -542,6 +565,43 @@ impl Engine {
         }
     }
 
+    /// Let the pipe to the transmitter drain to [`PIPE_LOW`].
+    fn wait_for_room(&mut self) {
+        let start = Instant::now();
+        let mut deadline = None;
+        while let Some(excess) = self.out.queued().and_then(|q| q.checked_sub(PIPE_LOW)).filter(|&e| e > 0) {
+            let dt = Duration::from_secs_f64(excess as f64 / RATE as f64);
+            // A dead transmitter never drains it: go on, and find out by writing.
+            if Instant::now() >= *deadline.get_or_insert(start + dt + Duration::from_millis(100)) {
+                break;
+            }
+            std::thread::sleep(dt.max(Duration::from_millis(2)));
+        }
+        self.load.add_blocked(start.elapsed());
+    }
+
+    /// Fill `self.pcm` with the next block from the phone. If it is late, wait
+    /// as long as the transmitter can do without; only then play silence.
+    fn bluetooth_block(&mut self) {
+        self.wait_for_room();
+        let Some(ring) = self.bt.as_ref().map(|b| b.ring.clone()) else { return };
+        let start = Instant::now();
+        loop {
+            let queued = self.out.queued();
+            self.slack.update(queued.is_some_and(|q| q < 64), Instant::now());
+            if ring.pull(BLOCK_FRAMES, queued.unwrap_or(0), &mut self.pcm) {
+                break;
+            }
+            if queued.is_none() || !ring.is_primed() || self.slack.left.is_zero() || STOP.load(Ordering::Relaxed) {
+                ring.flush(BLOCK_FRAMES, &mut self.pcm);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.load.add_blocked(start.elapsed());
+        self.bt_dsp.process_i16(&mut self.pcm);
+    }
+
     /// Fill `self.pcm` with the next block from the storage source.
     fn storage_block(&mut self) {
         let Some(t) = &mut self.track else { return };
@@ -613,14 +673,9 @@ impl Engine {
 
             self.pcm.clear();
             match self.source {
-                Source::Bluetooth => {
-                    if let Some(bt) = &self.bt {
-                        bt.ring.pull(BLOCK_FRAMES, &mut self.pcm);
-                    }
-                    self.bt_dsp.process_i16(&mut self.pcm);
-                }
+                Source::Bluetooth => self.bluetooth_block(),
                 Source::Storage => self.storage_block(),
-                Source::Idle => {}
+                Source::Idle => self.wait_for_room(),
             }
             if self.play_once && self.playlist.as_ref().is_some_and(|p| p.is_empty() || self.played > p.len()) {
                 // `--once`: every track has been played.
@@ -647,6 +702,9 @@ impl Engine {
             self.load.add_blocked(t_write.elapsed());
             if let Some(report) = self.load.tick(self.out.child_pid()) {
                 log::info!("{report}");
+                if let Some(bt) = self.bt.as_ref().filter(|_| self.source == Source::Bluetooth) {
+                    log::info!("{}", bt.ring.report());
+                }
             }
             updater::HEALTHY_FRAMES.fetch_add((self.pcm.len() / CHANNELS) as u64, Ordering::Relaxed);
             if let Err(e) = written {

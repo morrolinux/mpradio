@@ -53,6 +53,17 @@ pub fn decode_packet(pkt: &[u8], dec: &mut sbc::Decoder, out: &mut Vec<i16>) -> 
     Ok(rate)
 }
 
+/// Packets missing between two RTP sequence numbers. Jumps too big to be a loss
+/// are a new stream.
+fn missing(last: Option<u16>, seq: u16) -> u32 {
+    let gap = last.map_or(0, |l| seq.wrapping_sub(l).wrapping_sub(1));
+    if gap < 1000 { gap as u32 } else { 0 }
+}
+
+/// Receiving must not wait for the transmitter's number crunching: the kernel
+/// only buffers a few packets. It costs little CPU.
+const READER_NICE: libc::c_int = -11;
+
 /// Read the transport socket until stopped or closed, feeding the ring buffer.
 pub fn spawn_reader(
     fd: OwnedFd,
@@ -63,6 +74,11 @@ pub fn spawn_reader(
     tx: Sender<Msg>,
 ) {
     let spawned = std::thread::Builder::new().name("a2dp".into()).spawn(move || {
+        // SAFETY: plain syscall; on Linux 0 is the calling thread.
+        if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, READER_NICE) } != 0 {
+            log::warn!("bluetooth: cannot raise priority: {}", std::io::Error::last_os_error());
+        }
+        let mut last_seq = None;
         let mut buf = vec![0u8; (mtu as usize).max(1024)];
         let mut dec = sbc::Decoder::new();
         let mut pcm = Vec::new();
@@ -89,6 +105,14 @@ pub fn spawn_reader(
             let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
             if n <= 0 {
                 break;
+            }
+            if n >= 4 {
+                let seq = u16::from_be_bytes([buf[2], buf[3]]);
+                let lost = missing(last_seq, seq);
+                if lost > 0 {
+                    ring.lost(lost);
+                }
+                last_seq = Some(seq);
             }
             pcm.clear();
             let rate = match decode_packet(&buf[..n as usize], &mut dec, &mut pcm) {
@@ -161,6 +185,14 @@ mod tests {
         assert_eq!(decode_packet(&packet(&sbc, 2), &mut dec, &mut out).unwrap(), Some(32000));
         assert_eq!(out.len(), 2 * 96 * 2);
         assert!(out.chunks(2).all(|f| f[0] == f[1]));
+    }
+
+    #[test]
+    fn counts_missing_packets() {
+        assert_eq!(missing(None, 7), 0);
+        assert_eq!(missing(Some(7), 8), 0);
+        assert_eq!(missing(Some(65535), 2), 2);
+        assert_eq!(missing(Some(500), 1), 0, "restarted");
     }
 
     #[test]

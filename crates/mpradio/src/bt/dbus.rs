@@ -72,6 +72,7 @@ pub fn register_endpoint(conn: &Connection, adapter: &str, path: &str) -> Result
     props.insert("UUID", A2DP_SINK_UUID.into());
     props.insert("Codec", SBC_CODEC.into());
     props.insert("Capabilities", Value::from(SBC_CAPABILITIES.to_vec()));
+    props.insert("DelayReporting", true.into());
     conn.call_method(Some(BLUEZ), adapter, Some("org.bluez.Media1"), "RegisterEndpoint", &(&path, props))
         .context("RegisterEndpoint (is bluetoothd built with the audio plugins?)")?;
     Ok(())
@@ -82,6 +83,13 @@ pub fn acquire(conn: &Connection, transport: &OwnedObjectPath) -> Result<(OwnedF
     let reply = conn.call_method(Some(BLUEZ), transport.as_str(), Some("org.bluez.MediaTransport1"), "Acquire", &())?;
     let (fd, read_mtu, _write_mtu): (zvariant::OwnedFd, u16, u16) = reply.body().deserialize()?;
     Ok((fd.into(), read_mtu))
+}
+
+/// Tell the phone how late the audio is heard, so that it delays the video.
+/// Only possible once the transport is acquired.
+pub fn report_delay(conn: &Connection, transport: &OwnedObjectPath, ms: u16) -> Result<()> {
+    // In tenths of a millisecond.
+    set_prop(conn, transport.as_str(), "org.bluez.MediaTransport1", "Delay", (ms * 10).into())
 }
 
 pub fn release(conn: &Connection, transport: &OwnedObjectPath) -> Result<()> {

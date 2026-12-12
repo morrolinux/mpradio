@@ -52,7 +52,8 @@ per passarci: l'endpoint A2DP è ~300 righe di D-Bus, e il decoder SBC è piccol
   (back-pressure): nessun timer, nessun busy loop.
 - **Bluetooth**: `bluetoothd` resta (stack kernel + BlueZ). mpradio registra agent (pairing senza
   PIN), endpoint SBC sink, rende l'adattatore visibile, legge i metadati AVRCP per l'RDS.
-  Deriva di clock telefono/Pi compensata con il livello del ring buffer (drop/dup di un frame).
+  Deriva di clock telefono/Pi compensata con il livello del ring buffer (un blocco suonato con qualche frame in
+  più o in meno, interpolato). Il ritardo totale (~420 ms) è dichiarato al telefono, che ritarda il video.
 - **Output** astratto: `pifmadv` (Pi), `wav` su stdout/file (sviluppo su PC: `| ffplay -`),
   in futuro `txengine`, `alsa` (jack analogico).
 
@@ -273,3 +274,15 @@ Legenda: [x] fatto · [~] in corso/parziale · [ ] da fare
   `enable-experimental-web-platform-features`, vedi README): all'apertura confermato dall'utente sul Pixel 8.
   Trovati e non corretti (stanno nell'immagine): `S02mpradio stop` non ferma un mpradio installato via OTA (il
   processo si chiama `current`); `bluetoothd` è crollato una volta alla chiusura di mpradio e nessuno lo riavvia.
+- 2026-12-12 — **Bluetooth: latenza e micro-stutter.** Il ritardo era ~850-1200 ms: ring 200-500 ms +
+  pipe sempre piena 370 ms + DMA di PiFmAdv 281 ms; mpradio-py scriveva al ritmo del telefono, quindi con la pipe
+  quasi vuota. Inoltre la deriva dei clock non era davvero compensata: il ring si svuotava (silenzio di 200 ms) o
+  si riempiva (taglio di 300 ms). Ora: pipe a ~60 ms con Bluetooth, ring + pipe regolati a 120 ms, i pacchetti in
+  ritardo si aspettano consumando fino a 150 ms del DMA prima di suonare silenzio, e il ritardo è dichiarato al
+  telefono (AVDTP delay reporting). Simulato su PC (pipe vera, finto PiFmAdv, stalli radio di 100-210 ms): da
+  ~890 a ~405 ms, da 40-60 ms di silenzio a zero. Nel log, ogni 30 s, una riga `bluetooth: buffered ...` con
+  buchi, pacchetti persi e attesa massima.
+  Provato sul Pi 1 col Pixel 8: 4 minuti senza buchi né pacchetti persi, attesa massima 75 ms, 112-122 ms nel buffer,
+  ritardo di 420 ms accettato; l'utente conferma il miglioramento. Trovato e non corretto: se mpradio riparte mentre il
+  telefono resta collegato, il dongle (CSR 4.0) rifiuta l'annuncio BLE ("Invalid Parameters") e il telecomando non
+  funziona finché il telefono non si scollega (poi si riprende da solo in meno di un secondo).
