@@ -1,12 +1,13 @@
 # Development / build environment for mpradio.
 # Build:  podman build -t mpradio-dev -f tools/Containerfile tools
 # Use:    tools/dev.sh <command>
+# cmake: recent enough for Buildroot, which would otherwise spend 10 minutes building its own.
 FROM docker.io/library/debian:trixie
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         build-essential file wget curl cpio unzip rsync bc git python3 perl \
         libncurses-dev ca-certificates bzip2 xz-utils patch gzip sed which \
-        pkg-config dosfstools mtools e2fsprogs squashfs-tools \
+        cmake pkg-config dosfstools mtools e2fsprogs squashfs-tools \
         ffmpeg sbc-tools qemu-user procps libsndfile1-dev libsoxr-dev \
     && rm -rf /var/lib/apt/lists/*
 
