@@ -59,7 +59,11 @@
   .item .sub { font-size: 13px; color: var(--muted); }
   .grip { touch-action: none; cursor: grab; color: var(--muted); padding: 12px 10px 12px 4px; user-select: none; }
   .more { padding: 16px; text-align: center; color: var(--muted); font-size: 14px; }
-  .search { width: 100%; padding: 12px; margin-bottom: 8px; }
+  button.find { background: none; box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
+  .search { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; padding: 8px 0; background: var(--bg); }
+  .search input { flex: 1; min-width: 0; padding: 12px; border: 2px solid var(--accent); outline: 0; }
+  .search input::-webkit-search-cancel-button { display: none; } /* ours also goes back to the queue */
+  #tabs.searching { min-height: 100dvh; } /* few results: do not let the page jump */
   nav {
     position: fixed; inset: auto 0 0; display: flex; justify-content: center; background: var(--card);
     border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
@@ -114,12 +118,20 @@
     </div>
 
     <main id="tabs">
+      <!-- The search replaces the queue with its results until it is cleared. -->
+      <div class="bar" id="queue-bar">
+        <h2 id="queue-title">Up next</h2>
+        <button class="small find" id="search-open">🔍 Search</button>
+        <button class="small" id="shuffle">Shuffle</button>
+      </div>
+      <div class="search" id="search-bar" hidden>
+        <input id="q" type="search" enterkeyhint="search" placeholder="Title, artist, folder…" aria-label="Search tracks" autocomplete="off">
+        <button class="small" id="search-close" aria-label="Clear the search">✕</button>
+      </div>
       <div data-tab="queue">
-        <div class="bar"><h2 id="queue-title">Up next</h2><button class="small" id="shuffle">Shuffle</button></div>
         <ul class="list"></ul><div class="more"></div>
       </div>
       <div data-tab="search" hidden>
-        <input class="search" id="q" type="search" placeholder="Title, artist, folder…" aria-label="Search tracks" autocomplete="off">
         <ul class="list"></ul><div class="more"></div>
       </div>
       <div data-tab="lists" hidden>
@@ -140,7 +152,6 @@
 
   <nav role="tablist">
     <button role="tab" data-show="queue" aria-selected="true">Queue</button>
-    <button role="tab" data-show="search" aria-selected="false">Search</button>
     <button role="tab" data-show="lists" aria-selected="false">Playlists</button>
   </nav>
 
@@ -475,13 +486,43 @@ function openList(name) {
   show("list");
 }
 
-function show(tab) {
+let searchOpen = false;
+// What the Queue tab shows: the results, as long as something is searched.
+const queueTab = () => searchOpen && $("#q").value.trim() ? "search" : "queue";
+
+function show(tab, scroll = true) {
   currentTab = tab;
+  const inQueue = tab === "queue" || tab === "search";
+  $("#queue-bar").hidden = !inQueue || searchOpen;
+  $("#search-bar").hidden = !inQueue || !searchOpen;
+  $("#tabs").classList.toggle("searching", inQueue && searchOpen);
   for (const el of document.querySelectorAll("[data-tab]")) el.hidden = el.dataset.tab !== tab;
   for (const b of document.querySelectorAll("[data-show]"))
-    b.setAttribute("aria-selected", b.dataset.show === (tab === "list" ? "lists" : tab));
-  scrollTo(0, 0);
+    b.setAttribute("aria-selected", b.dataset.show === ({ list: "lists", search: "queue" }[tab] || tab));
+  if (scroll) scrollTo(0, 0);
   if (lists[tab].stale) lists[tab].reload();
+}
+
+function openSearch() {
+  searchOpen = true;
+  show(queueTab(), false);
+  $("#q").focus({ preventScroll: true }); // within the tap, or the phone does not open the keyboard
+  $("#tabs").scrollIntoView();
+}
+
+function closeSearch() {
+  clearTimeout(searchTimer);
+  $("#q").value = "";
+  searchOpen = false;
+  lists.search.clear();
+  show("queue");
+}
+
+function search() {
+  lists.search.clear();
+  if (currentTab !== "queue" && currentTab !== "search") return; // read when shown again
+  show(queueTab(), false);
+  $("#tabs").scrollIntoView();
 }
 
 function sheet(title, actions) {
@@ -843,9 +884,12 @@ for (const d of document.querySelectorAll("dialog")) d.onclick = (e) => {
   const r = d.getBoundingClientRect(); // a tap on the backdrop closes it
   if (e.target === d && (e.clientX > r.right || e.clientX < r.left || e.clientY < r.top)) d.close();
 };
-for (const b of document.querySelectorAll("[data-show]")) b.onclick = () => show(b.dataset.show);
+for (const b of document.querySelectorAll("[data-show]")) b.onclick = () => show(b.dataset.show === "queue" ? queueTab() : b.dataset.show);
 let searchTimer;
-$("#q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { scrollTo(0, 0); lists.search.clear(); lists.search.reload(); }, 300); };
+$("#q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, $("#q").value.trim() ? 300 : 0); };
+$("#q").onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); }; // hides the keyboard
+$("#search-open").onclick = openSearch;
+$("#search-close").onclick = closeSearch;
 $("#shuffle").onclick = () => act({ op: "shuffle" }, "Queue shuffled");
 $("#list-new").onclick = newList;
 $("#list-back").onclick = () => show("lists");
