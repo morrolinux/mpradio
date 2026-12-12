@@ -2,8 +2,10 @@
 Morrolinux's Pirate radio (PiFmRDS implementation with Bluetooth and mp3 support) for all Raspberry Pi models.
 Exclusively tested on Minimal Raspbian (ARM).
 
-# Discontinued
-mpradio has been redesigned and wrote from scratch in python. We moved [here](https://github.com/morrolinux/mpradio-py)
+# Legacy version
+This is the old C++ mpradio, kept for reference in the `legacy` branch.
+The current mpradio is a Rust rewrite on the [`main`](https://github.com/morrolinux/mpradio) branch
+(it also replaces [mpradio-py](https://github.com/morrolinux/mpradio-py), now deprecated).
 
 
 # Features
